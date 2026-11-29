@@ -522,6 +522,9 @@ async function naverTagItems(frame) {
     for (const element of elements) {
       const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
       while (walker.nextNode()) {
+        // The tag panel also contains controls such as "태그 편집". Their labels
+        // are not registered tags, even when an ancestor has a tag class.
+        if (walker.currentNode.parentElement?.closest('button, [role="button"], label')) continue;
         const value = walker.currentNode.nodeValue.trim().replace(/^#/, '');
         if (value) values.add(value);
       }
