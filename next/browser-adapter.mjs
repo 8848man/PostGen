@@ -691,6 +691,14 @@ export function naverReservationListCount(text, title, at) {
   return lines.filter((line, index) => line === title.trim() && lines[index + 1] && reservationReceiptMatches(`예약 ${line} ${lines[index + 1]}`, title, at)).length;
 }
 
+// Find the submit control in the reservation panel, even if the editor adds
+// another "발행" button elsewhere or changes DOM order while the panel is open.
+export function naverFinalReservationButton(frame) {
+  return frame.locator('#radio_time2')
+    .locator('xpath=ancestor::*[.//button[normalize-space()="발행"]][1]')
+    .getByRole('button', { name: '발행', exact: true });
+}
+
 // Open a separate editor tab only to read the reservation list, then close it. Never edits or publishes.
 export async function readNaverReservationList(context, handle) {
   const page = markAutomationPage(await context.newPage());
@@ -790,17 +798,19 @@ export async function submitPlatformReservation(sessionId, job, beforeSubmit = a
   const before = job.channel === 'naver' ? session.page.frames().find(frame => frame.name() === 'mainFrame')?.url() : session.page.url();
   let listedBefore = 0, tistoryBefore = [];
   if (job.channel === 'naver') {
-    const buttons = session.page.frameLocator('iframe#mainFrame').getByRole('button', { name: '발행', exact: true });
+    const finalButton = naverFinalReservationButton(session.page.frameLocator('iframe#mainFrame'));
     await stage('발행 버튼 확인', session.page, async () => {
-      if (await buttons.count() !== 2) throw new Error('Naver final reservation button is ambiguous');
+      if (await finalButton.count() !== 1 || !(await finalButton.isVisible()) || !(await finalButton.isEnabled())) throw new Error('Naver final reservation button is unavailable or ambiguous');
       // Read the list before submitting so an existing reservation with the same title and time cannot count as this one.
       listedBefore = naverReservationListCount(await readNaverReservationList(session.context, job.accountHandle), job.draft.title, job.schedule.at);
     });
     // Reading the list opens and closes another tab; stage() brings the editor back before the tag check and final click.
     await stage('태그 최종 확인', session.page, () => verifyNaverTags(session.page.frameLocator('iframe#mainFrame'), job.draft.tags || []));
-    await focusEditor(session.page);
-    await beforeSubmit();
-    await buttons.last().click();
+    await stage('최종 예약 등록', session.page, async () => {
+      if (await finalButton.count() !== 1 || !(await finalButton.isVisible()) || !(await finalButton.isEnabled())) throw new Error('Naver final reservation button changed before submission');
+      await beforeSubmit();
+      await finalButton.click({ timeout: 10_000 });
+    });
   } else {
     await stage('발행 버튼 확인', session.page, async () => {
       if (await session.page.locator('#publish-btn').count() !== 1) throw new Error('Tistory final reservation button is ambiguous');
@@ -817,7 +827,13 @@ export async function submitPlatformReservation(sessionId, job, beforeSubmit = a
   if (job.channel === 'naver') {
     // After submitting, Naver shows the post list, which has no reservation time. The editor's reservation list does.
     let listedAfter = 0;
-    try { listedAfter = naverReservationListCount(await readNaverReservationList(session.context, job.accountHandle), job.draft.title, job.schedule.at); }
+    try {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        listedAfter = naverReservationListCount(await readNaverReservationList(session.context, job.accountHandle), job.draft.title, job.schedule.at);
+        if (listedAfter !== listedBefore || attempt === 2) break;
+        await session.page.waitForTimeout(2000);
+      }
+    }
     catch (error) { return { verified: false, reason: `Naver reservation list could not be read (${error.message}); inspect platform before retrying`, candidateUrl: candidate }; }
     if (listedAfter !== listedBefore + 1) return { verified: false, reason: `Naver reservation list does not show one new entry with the approved title and exact Seoul time (before ${listedBefore}, after ${listedAfter}); inspect platform before retrying`, candidateUrl: candidate };
     const logNo = (() => { try { return new URL(candidate).searchParams.get('logNo'); } catch { return null; } })();

@@ -1,6 +1,6 @@
 import { chromium } from 'playwright-core';
 import assert from 'node:assert/strict';
-import { configurePlatformReservation, seoulScheduleParts, verifyTistoryTags } from '../next/browser-adapter.mjs';
+import { configurePlatformReservation, naverFinalReservationButton, seoulScheduleParts, verifyTistoryTags } from '../next/browser-adapter.mjs';
 
 const at = new Date(Date.now() + 48 * 60 * 60_000);
 at.setUTCMinutes(20, 0, 0);
@@ -36,6 +36,20 @@ try {
   await page.locator('#mainFrame').evaluate((element, html) => { element.srcdoc = html; }, taggedFrame);
   const naver = await configurePlatformReservation(page, 'naver', at.toISOString(), ['PostGen', '글검토']);
   if (naver.localDate !== naverDate || !(await page.frameLocator('#mainFrame').locator('.tag_editor').innerText()).includes('글검토')) throw new Error('Naver dry run failed');
+  // Extra editor controls and a changed button order must not redirect the final click.
+  await page.frameLocator('#mainFrame').locator('body').evaluate(element => {
+    const decoy = document.createElement('button');
+    decoy.textContent = '발행';
+    decoy.id = 'decoy-publish';
+    decoy.onclick = () => { decoy.dataset.clicked = 'yes'; };
+    element.append(decoy);
+    element.querySelector('#layer > button:last-child').onclick = event => { event.currentTarget.dataset.clicked = 'yes'; };
+  });
+  const finalButton = naverFinalReservationButton(page.frameLocator('#mainFrame'));
+  assert.equal(await finalButton.count(), 1);
+  await finalButton.click();
+  assert.equal(await finalButton.getAttribute('data-clicked'), 'yes');
+  assert.equal(await page.frameLocator('#mainFrame').locator('#decoy-publish').getAttribute('data-clicked'), null);
   const autoTaggedFrame = frame.replace('<input id="open_public"', `<div class="tag_editor"><span>#PostGen</span><span>#글검토</span></div><input id="open_public"`).replace('<input id="radio_time2"', '<label for="radio_time2">예약</label><input id="radio_time2"');
   await page.locator('#mainFrame').evaluate((element, html) => { element.srcdoc = html; }, autoTaggedFrame);
   await configurePlatformReservation(page, 'naver', at.toISOString(), ['PostGen', '글검토']);
