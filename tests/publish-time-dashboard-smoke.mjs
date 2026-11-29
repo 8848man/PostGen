@@ -57,6 +57,19 @@ try {
   await page.locator('.channel-publish-time').first().waitFor();
   assert.equal(await page.locator('.channel-publish-time').count(), 2);
   assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'next', 'settings.json'), 'utf8')).publishTimes.naver, '14:20');
+  await page.locator('#channel-settings-open').click();
+  await page.getByRole('switch', { name: '발행 시각 자동 배정 (기본 꺼짐)' }).check();
+  await page.locator('#channel-settings-form button[type="submit"]').click();
+  await page.locator('#channel-settings').waitFor({ state: 'hidden' });
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'next', 'settings.json'), 'utf8')).autoSchedule.enabled, true);
+  await page.waitForFunction(() => cache?.settings?.autoSchedule?.enabled === true);
+  await page.locator('.channel-bulk label input').check();
+  await page.getByRole('button', { name: '선택 채널 발행' }).click();
+  const autoDialog = page.getByRole('dialog', { name: '발행 시각 선택' });
+  await autoDialog.getByRole('checkbox', { name: '자동 배정' }).check();
+  await autoDialog.getByText(/사람이 정한 기존 시각/).waitFor();
+  assert.match(await autoDialog.textContent(), /사람이 정한 기존 시각/);
+  await autoDialog.getByRole('button', { name: '취소' }).click();
   console.log('Publish time dashboard smoke passed: defaults, batch selection, exclusions, social channel, saved cards');
 } finally {
   await browser?.close();
