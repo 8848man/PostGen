@@ -19,6 +19,10 @@ test('operating settings enforce one to three months and image attempts', () => 
     assert.equal(updateSettings({ codexImageModel: 'gpt-6.2-sol' }).codexImageModel, 'gpt-6.2-sol');
     assert.equal(updateSettings({ codexImageModel: '' }).codexImageModel, '');
     assert.throws(() => updateSettings({ codexImageModel: '--sandbox' }), /Invalid next settings/);
+    assert.equal(updateSettings({ publishTimes: { naver: '14:20' } }).publishTimes.naver, '14:20');
+    assert.equal(updateSettings({ channels: { tistory: false } }).publishTimes.naver, '14:20');
+    assert.throws(() => updateSettings({ publishTimes: { naver: '14:25' } }), /Invalid next settings/);
+    assert.throws(() => updateSettings({ publishTimes: { x: '14:20' } }), /Invalid next settings/);
     const legacy = { ...loadSettings() }; delete legacy.codexImageModel;
     fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify(legacy));
     assert.equal(loadSettings().codexImageModel, 'gpt-6-sol');

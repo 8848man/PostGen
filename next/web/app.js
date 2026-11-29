@@ -54,7 +54,57 @@ async function publishJob(job, timeValue) {
   await preparedBrowser(job.id, await api('/api/prepare-browser', { jobId: job.id }));
   return true;
 }
-// Checked channels one after another: each uses the publish time set on its own card (default: tomorrow).
+function initialPublishTime(job) {
+  const saved = job.plannedPublishAt || job.schedule?.at;
+  if (saved && Date.parse(saved) > Date.now() + 10 * 60_000) return localDateTime(new Date(saved));
+  const time = cache.settings.publishTimes?.[channelOf(job)];
+  if (!time) return defaultPublishTime();
+  const value = new Date(Date.now() + 24 * 60 * 60_000);
+  const [hour, minute] = time.split(':').map(Number);
+  value.setHours(hour, minute, 0, 0);
+  return localDateTime(value);
+}
+function publishTimeDialog(ready, skipped) {
+  return new Promise(resolve => {
+    const dialog = document.createElement('dialog'); dialog.className = 'publish-time-dialog'; dialog.setAttribute('aria-label', '발행 시각 선택');
+    const form = document.createElement('form'); form.method = 'dialog';
+    const title = document.createElement('h2'); title.textContent = '발행 시각 선택'; form.append(title);
+    const timed = ready.filter(job => !isSocialJob(job));
+    const batchLabel = document.createElement('label'); batchLabel.className = 'publish-time-batch';
+    const batch = document.createElement('input'); batch.type = 'checkbox'; batchLabel.append(batch, ' 일괄 발행');
+    const batchTime = document.createElement('input'); batchTime.type = 'datetime-local'; batchTime.step = '600'; batchTime.value = timed.length ? initialPublishTime(timed[0]) : defaultPublishTime(); batchTime.setAttribute('aria-label', '일괄 발행 시각'); batchTime.disabled = true;
+    if (timed.length) form.append(batchLabel, batchTime);
+    const heading = document.createElement('h3'); heading.textContent = '각자 발행'; form.append(heading);
+    const fields = new Map();
+    for (const job of ready) {
+      const label = document.createElement('label'); label.className = 'publish-time-channel';
+      const name = document.createElement('span'); name.textContent = channelName(job.id); label.append(name);
+      if (isSocialJob(job)) { const note = document.createElement('small'); note.textContent = '작성 창만 채움 · 게시는 직접'; label.append(note); }
+      else { const input = document.createElement('input'); input.type = 'datetime-local'; input.step = '600'; input.value = scheduleInputs.get(job.id) || initialPublishTime(job); input.setAttribute('aria-label', `${channelName(job.id)} 발행 시각`); fields.set(job.id, input); label.append(input); }
+      form.append(label);
+    }
+    batch.onchange = () => { batchTime.disabled = !batch.checked; for (const field of fields.values()) field.disabled = batch.checked; };
+    if (skipped.length) { const excluded = document.createElement('p'); excluded.className = 'publish-time-excluded'; excluded.textContent = `제외 채널 · ${skipped.join(' / ')}`; form.append(excluded); }
+    const error = document.createElement('p'); error.className = 'publish-time-error'; error.setAttribute('role', 'alert'); form.append(error);
+    const actions = document.createElement('div'); actions.className = 'dialog-actions';
+    const cancel = document.createElement('button'); cancel.type = 'button'; cancel.textContent = '취소'; cancel.onclick = () => dialog.close('cancel');
+    const submit = document.createElement('button'); submit.type = 'submit'; submit.textContent = '발행 시작'; actions.append(cancel, submit); form.append(actions);
+    form.onsubmit = event => {
+      event.preventDefault();
+      const times = new Map();
+      for (const job of timed) {
+        const value = batch.checked ? batchTime.value : fields.get(job.id).value;
+        const parsed = new Date(value);
+        if (!value || !Number.isFinite(parsed.getTime()) || parsed.getTime() <= Date.now() + 10 * 60_000 || parsed.getTime() % (10 * 60_000) !== 0) { error.textContent = `${channelName(job.id)}: 현재보다 10분 이후의 시각을 10분 단위로 선택하세요.`; return; }
+        times.set(job.id, value);
+      }
+      dialog.close('publish'); resolve(times);
+    };
+    dialog.addEventListener('close', () => { dialog.remove(); if (dialog.returnValue !== 'publish') resolve(null); }, { once: true });
+    dialog.append(form); document.body.append(dialog); dialog.showModal();
+  });
+}
+// Checked channels are prepared one after another after their times have been saved.
 async function publishChecked(jobs) {
   const ready = [], skipped = [];
   for (const job of jobs) {
@@ -64,11 +114,16 @@ async function publishChecked(jobs) {
     else ready.push(job);
   }
   if (!ready.length) throw new Error(`발행할 수 있는 채널이 없습니다.\n${skipped.join('\n')}`);
-  const plan = ready.map(job => `${channelName(job.id)} · ${isSocialJob(job) ? '작성 창만 채움 (게시는 직접)' : (scheduleInputs.get(job.id) || defaultPublishTime()).replace('T', ' ')}`);
-  if (!confirm(`다음 채널을 차례로 발행(예약 등록)합니다.\n${plan.join('\n')}${skipped.length ? `\n\n제외:\n${skipped.join('\n')}` : ''}`)) return;
+  const times = await publishTimeDialog(ready, skipped);
+  if (!times) return;
+  for (const job of ready.filter(item => !isSocialJob(item))) {
+    const value = times.get(job.id);
+    await api('/api/planned-publish-time', { jobId: job.id, at: new Date(value).toISOString() });
+    scheduleInputs.set(job.id, value);
+  }
   const failures = [];
   for (const job of ready) {
-    try { await publishJob(job, scheduleInputs.get(job.id) || defaultPublishTime()); }
+    try { await publishJob(job, times.get(job.id)); }
     catch (error) { failures.push(`${channelName(job.id)}: ${error.message}`); }
   }
   await refresh();
@@ -250,6 +305,8 @@ function channelCard(job) {
   const status = document.createElement('em');
   status.textContent = job.status === 'draft' && !hasDraftStandard(job) ? displayStatus(job) : job.review ? (job.review.decision === 'rejected' ? '반려됨' : '개선 요청') : displayStatus(job);
   item.append(channel, title, summary, status);
+  const planned = job.schedule?.manualPost ? null : job.schedule?.at || job.plannedPublishAt;
+  if (planned) { const time = document.createElement('small'); time.className = 'channel-publish-time'; time.textContent = `예약 시각 · ${new Date(planned).toLocaleString('ko-KR')}`; item.append(time); }
   item.onclick = () => { selectedJobId = job.id; refresh().catch(error => say(error.message)); };
   return item;
 }
@@ -545,8 +602,7 @@ async function refresh() {
       const social = SOCIAL_CHANNELS.includes(account?.channel);
       const note = document.createElement('p'); note.textContent = social ? `${account?.handle || job.accountHandle} · 이미지 ${job.draft.images.length}장 · 누르면 글을 승인하고 포스팅용 크롬에서 ${channelLabels[account.channel]} 작성 창을 채웁니다. 게시 버튼은 직접 누릅니다(플랫폼 약관상 자동 게시를 하지 않습니다).` : `${account?.handle || job.accountHandle} · 이미지 ${job.draft.images.length}장 · 발행을 누르면 표시된 글과 이미지를 함께 승인하고 지정 시각 예약 등록을 시작합니다.`; panel.append(note);
       const row = document.createElement('div'); row.className = 'publish-row';
-      if (!scheduleInputs.has(job.id)) scheduleInputs.set(job.id, defaultPublishTime());
-      const time = document.createElement('input'); time.type = 'datetime-local'; time.step = '600'; time.setAttribute('aria-label', '공개 시각'); time.value = scheduleInputs.get(job.id); time.oninput = () => scheduleInputs.set(job.id, time.value);
+      const time = document.createElement('input'); time.type = 'datetime-local'; time.step = '600'; time.setAttribute('aria-label', '공개 시각'); time.value = scheduleInputs.get(job.id) || initialPublishTime(job); time.oninput = () => scheduleInputs.set(job.id, time.value);
       const missing = missingImages(job);
       const publish = button(social ? '작성 창 채우기' : '발행', async () => { await publishJob(job, time.value); }, () => missing > 0 ? `이미지 ${missing}장을 아직 만들지 않아 발행할 수 없습니다. 이미지를 만들거나 제안을 제외하세요.` : null);
       if (!social) row.append(time);
@@ -621,15 +677,17 @@ function renderChannelToggles() {
     text.append(name, note);
     const box = document.createElement('input'); box.type = 'checkbox'; box.name = channel; box.checked = channelOn(channel); box.setAttribute('role', 'switch'); box.setAttribute('aria-label', `${channelLabels[channel]} 켜기`);
     label.append(text, box); list.append(label);
+    if (!SOCIAL_CHANNELS.includes(channel)) { const timeLabel = document.createElement('label'); timeLabel.className = 'channel-default-time'; timeLabel.textContent = `${channelLabels[channel]} 기본 발행 시각`; const time = document.createElement('input'); time.type = 'time'; time.step = '600'; time.name = `publishTime:${channel}`; time.value = cache.settings.publishTimes?.[channel] || ''; timeLabel.append(time); list.append(timeLabel); }
   }
 }
 document.querySelector('#channel-settings-open').onclick = () => { renderChannelToggles(); document.querySelector('#channel-settings').showModal(); };
 document.querySelector('#channel-settings-cancel').onclick = () => document.querySelector('#channel-settings').close('cancel');
 document.querySelector('#channel-settings-form').onsubmit = async event => {
   event.preventDefault();
-  const channels = Object.fromEntries([...document.querySelectorAll('#channel-toggles input')].map(input => [input.name, input.checked]));
+  const channels = Object.fromEntries([...document.querySelectorAll('#channel-toggles input[type="checkbox"]')].map(input => [input.name, input.checked]));
+  const publishTimes = Object.fromEntries([...document.querySelectorAll('#channel-toggles input[type="time"]')].map(input => [input.name.slice('publishTime:'.length), input.value]));
   try {
-    await api('/api/settings', { channels });
+    await api('/api/settings', { channels, publishTimes });
     document.querySelector('#channel-settings').close('save');
     await refresh();
     const off = TOGGLE_CHANNELS.filter(channel => !channels[channel]).map(channel => channelLabels[channel]);
