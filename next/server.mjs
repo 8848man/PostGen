@@ -20,6 +20,7 @@ import { loadConnectors, registerConnector, inspectConnector, approveConnector }
 import { readConnectedSource, prepareWithMcp, registerScheduledWithMcp, tagsNeedBrowser } from './mcp-client.mjs';
 import { openEditor, resumeEditorSession, readEditorSession, submitPlatformReservation, recheckPlatformReservation } from './browser-adapter.mjs';
 import { loadSettings, updateSettings, channelEnabled } from './settings.mjs';
+import { setPlannedPublishTime } from './core.mjs';
 import { codexModelOptions } from './codex-models.mjs';
 import { generateJobDraft } from './draft-job.mjs';
 import { isSocialChannel, SOCIAL_CHANNELS } from '../skill/postgen/scripts/channel-rules.mjs';
@@ -335,6 +336,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/api/draft/review') return json(res, 200, { state: mutateState(current => reviewDraft(current, input.jobId, input.decision, input.note)) });
     if (url.pathname === '/api/schedule') return json(res, 200, { state: mutateState(current => scheduleJob(current, input.jobId, input.at)) });
+    if (url.pathname === '/api/planned-publish-time') return json(res, 200, { state: mutateState(current => setPlannedPublishTime(current, input.jobId, input.at)) });
     if (url.pathname === '/api/reschedule') return json(res, 200, { state: mutateState(current => rescheduleExpired(current, input.jobId, input.at, { factsAndLinksReviewed: input.factsAndLinksReviewed === true })) });
     if (url.pathname === '/api/start') return json(res, 200, { state: mutateState(current => startPreparation(current, input.jobId)) });
     if (url.pathname === '/api/prepare-mcp') {

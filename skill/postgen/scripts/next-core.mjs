@@ -25,6 +25,7 @@ export function validateState(state) {
     if (!nonempty(job.id, 80) || ids.has(job.id) || !nonempty(job.accountId, 80) || !nonempty(job.audience, 500) || !Array.isArray(job.sources) || !job.sources.length || !['selected','draft','approved','scheduled','due','awaiting_registration','preparing','review_required','ready_to_register','submitting','registered','verification_due','published','expired','cancelled','failed','unknown'].includes(job.status)) throw new Error('Invalid job');
     if (job.sources.some(source => !nonempty(source.id, 80) || !nonempty(source.type, 40) || !nonempty(source.ref, 2048) || !(source.expired === true ? source.text === null : nonempty(source.text, 120_000)))) throw new Error('Invalid source snapshot');
     if (job.projectName !== undefined && job.projectName !== null && !nonempty(job.projectName, 80)) throw new Error('Invalid project name');
+    if (job.plannedPublishAt !== undefined && job.plannedPublishAt !== null && (!iso(job.plannedPublishAt) || Date.parse(job.plannedPublishAt) % (10 * 60_000) !== 0)) throw new Error('Invalid planned publication time');
     if (job.draft && (!nonempty(job.draft.title, 300) || !nonempty(job.draft.body) || !Array.isArray(job.draft.claims) || !Array.isArray(job.draft.images) || (job.draft.headings !== undefined && (!Array.isArray(job.draft.headings) || job.draft.headings.some(heading => !nonempty(heading, 300)))))) throw new Error('Invalid draft');
     if (job.draft?.tags !== undefined) cleanTags(job.draft.tags);
     if ([job.archivedAt, job.archiveReleasedAt].some(value => value !== undefined && value !== null && !iso(value))) throw new Error('Invalid archive time');
@@ -376,6 +377,14 @@ export function scheduleJob(state, id, at, now = new Date()) {
     job.schedule = { at: new Date(at).toISOString(), expiresAt: new Date(Math.min(Date.parse(at), now.getTime() + 7 * DAY)).toISOString() };
     job.registration = null;
     job.status = 'awaiting_registration';
+  });
+}
+
+// The selection survives a reload even if editor preparation later fails.
+export function setPlannedPublishTime(state, id, at) {
+  return change(state, id, ['draft','approved'], job => {
+    if (!iso(at) || Date.parse(at) % (10 * 60_000) !== 0 || Date.parse(at) <= Date.now() + 10 * 60_000) throw new Error('Planned publication time must be a future ten-minute mark');
+    job.plannedPublishAt = new Date(at).toISOString();
   });
 }
 
