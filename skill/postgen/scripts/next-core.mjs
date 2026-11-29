@@ -381,11 +381,25 @@ export function scheduleJob(state, id, at, now = new Date()) {
 }
 
 // The selection survives a reload even if editor preparation later fails.
-export function setPlannedPublishTime(state, id, at) {
+export function setPlannedPublishTime(state, id, at, meta = null) {
   return change(state, id, ['draft','approved'], job => {
     if (!iso(at) || Date.parse(at) % (10 * 60_000) !== 0 || Date.parse(at) <= Date.now() + 10 * 60_000) throw new Error('Planned publication time must be a future ten-minute mark');
+    const previousAt = job.plannedPublishAt || null;
     job.plannedPublishAt = new Date(at).toISOString();
+    job.plannedPublishMeta = meta ? { source: 'auto', ruleVersion: 1, backlog: meta.backlog, batchId: meta.batchId, previousAt } : { source: 'manual', ruleVersion: 1, backlog: null, batchId: null, previousAt };
   });
+}
+
+export function undoAutoSchedule(state, batchId) {
+  if (typeof batchId !== 'string' || !batchId) throw new Error('Auto schedule batch is required');
+  let next = state;
+  for (const job of state.jobs.filter(item => item.plannedPublishMeta?.batchId === batchId && item.plannedPublishMeta?.source === 'auto' && ['draft','approved'].includes(item.status))) {
+    next = change(next, job.id, ['draft','approved'], current => {
+      current.plannedPublishAt = current.plannedPublishMeta.previousAt;
+      current.plannedPublishMeta = null;
+    });
+  }
+  return next;
 }
 
 // One final action accepts visible image candidates, approves the draft, and starts reservation preparation.

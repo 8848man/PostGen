@@ -74,22 +74,38 @@ function publishTimeDialog(ready, skipped) {
     const batch = document.createElement('input'); batch.type = 'checkbox'; batchLabel.append(batch, ' 일괄 발행');
     const batchTime = document.createElement('input'); batchTime.type = 'datetime-local'; batchTime.step = '600'; batchTime.value = timed.length ? initialPublishTime(timed[0]) : defaultPublishTime(); batchTime.setAttribute('aria-label', '일괄 발행 시각'); batchTime.disabled = true;
     if (timed.length) form.append(batchLabel, batchTime);
+    const autoLabel = document.createElement('label'); autoLabel.className = 'publish-time-batch';
+    const auto = document.createElement('input'); auto.type = 'checkbox'; auto.setAttribute('aria-label', '자동 배정'); autoLabel.append(auto, ' 자동 배정');
+    if (timed.length && cache.settings.autoSchedule?.enabled) form.append(autoLabel);
+    const autoDetails = document.createElement('p'); autoDetails.className = 'publish-time-excluded'; form.append(autoDetails);
+    const overrides = {}, original = new Map(), fields = new Map();
+    let autoPlan = null, previewSerial = 0;
+    const preview = async () => {
+      const serial = ++previewSerial;
+      const plan = await api('/api/auto-schedule/preview', { jobIds: timed.map(job => job.id), overrides });
+      if (serial !== previewSerial || !auto.checked) return;
+      autoPlan = plan;
+      for (const entry of plan.assignments) if (!overrides[entry.jobId]) fields.get(entry.jobId).value = localDateTime(new Date(entry.at));
+      for (const entry of plan.warnings) if (!overrides[entry.jobId] && !entry.reason.includes('기존 시각')) fields.get(entry.jobId).value = '';
+      autoDetails.textContent = [...plan.assignments.map(entry => `${channelName(entry.jobId)}: ${entry.reason}`), ...plan.warnings.map(entry => `${channelName(entry.jobId)}: ${entry.reason}`)].join(' / ');
+    };
+    auto.onchange = async () => { if (auto.checked) { batch.checked = false; batchTime.disabled = true; for (const field of fields.values()) field.disabled = false; try { await preview(); } catch (error) { auto.checked = false; error.textContent = error.message; } } else { autoPlan = null; autoDetails.textContent = ''; for (const [id, field] of fields) field.value = original.get(id); for (const id of Object.keys(overrides)) delete overrides[id]; } };
     const heading = document.createElement('h3'); heading.textContent = '각자 발행'; form.append(heading);
-    const fields = new Map();
     for (const job of ready) {
       const label = document.createElement('label'); label.className = 'publish-time-channel';
       const name = document.createElement('span'); name.textContent = channelName(job.id); label.append(name);
       if (isSocialJob(job)) { const note = document.createElement('small'); note.textContent = '작성 창만 채움 · 게시는 직접'; label.append(note); }
-      else { const input = document.createElement('input'); input.type = 'datetime-local'; input.step = '600'; input.value = scheduleInputs.get(job.id) || initialPublishTime(job); input.setAttribute('aria-label', `${channelName(job.id)} 발행 시각`); fields.set(job.id, input); label.append(input); }
+      else { const input = document.createElement('input'); input.type = 'datetime-local'; input.step = '600'; input.value = scheduleInputs.get(job.id) || initialPublishTime(job); input.setAttribute('aria-label', `${channelName(job.id)} 발행 시각`); fields.set(job.id, input); original.set(job.id, input.value); input.oninput = () => { if (auto.checked && input.value && Number.isFinite(Date.parse(input.value))) { overrides[job.id] = new Date(input.value).toISOString(); preview().catch(failure => { error.textContent = failure.message; }); } }; label.append(input); }
       form.append(label);
     }
-    batch.onchange = () => { batchTime.disabled = !batch.checked; for (const field of fields.values()) field.disabled = batch.checked; };
+    batch.onchange = () => { if (batch.checked && auto.checked) { auto.checked = false; auto.onchange(); } batchTime.disabled = !batch.checked; for (const field of fields.values()) field.disabled = batch.checked; };
     if (skipped.length) { const excluded = document.createElement('p'); excluded.className = 'publish-time-excluded'; excluded.textContent = `제외 채널 · ${skipped.join(' / ')}`; form.append(excluded); }
     const error = document.createElement('p'); error.className = 'publish-time-error'; error.setAttribute('role', 'alert'); form.append(error);
     const actions = document.createElement('div'); actions.className = 'dialog-actions';
+    const undo = document.createElement('button'); undo.type = 'button'; undo.textContent = '자동 배정 되돌리기'; undo.onclick = () => { auto.checked = false; auto.onchange(); error.textContent = ''; }; if (cache.settings.autoSchedule?.enabled) actions.append(undo);
     const cancel = document.createElement('button'); cancel.type = 'button'; cancel.textContent = '취소'; cancel.onclick = () => dialog.close('cancel');
     const submit = document.createElement('button'); submit.type = 'submit'; submit.textContent = '발행 시작'; actions.append(cancel, submit); form.append(actions);
-    form.onsubmit = event => {
+    form.onsubmit = async event => {
       event.preventDefault();
       const times = new Map();
       for (const job of timed) {
@@ -98,7 +114,13 @@ function publishTimeDialog(ready, skipped) {
         if (!value || !Number.isFinite(parsed.getTime()) || parsed.getTime() <= Date.now() + 10 * 60_000 || parsed.getTime() % (10 * 60_000) !== 0) { error.textContent = `${channelName(job.id)}: 현재보다 10분 이후의 시각을 10분 단위로 선택하세요.`; return; }
         times.set(job.id, value);
       }
-      dialog.close('publish'); resolve(times);
+      if (auto.checked) {
+        try {
+          const fresh = await api('/api/auto-schedule/preview', { jobIds: timed.map(job => job.id), overrides });
+          if (!autoPlan || fresh.stateRevision !== autoPlan.stateRevision || fresh.settingsRevision !== autoPlan.settingsRevision || JSON.stringify(fresh.assignments) !== JSON.stringify(autoPlan.assignments)) { autoPlan = fresh; for (const entry of fresh.assignments) fields.get(entry.jobId).value = localDateTime(new Date(entry.at)); error.textContent = '배정 결과가 바뀌었습니다. 다시 확인한 뒤 발행하세요.'; return; }
+        } catch (failure) { error.textContent = failure.message; return; }
+      }
+      dialog.close('publish'); resolve({ times, autoPlan: auto.checked ? autoPlan : null, overrides });
     };
     dialog.addEventListener('close', () => { dialog.remove(); if (dialog.returnValue !== 'publish') resolve(null); }, { once: true });
     dialog.append(form); document.body.append(dialog); dialog.showModal();
@@ -114,11 +136,14 @@ async function publishChecked(jobs) {
     else ready.push(job);
   }
   if (!ready.length) throw new Error(`발행할 수 있는 채널이 없습니다.\n${skipped.join('\n')}`);
-  const times = await publishTimeDialog(ready, skipped);
-  if (!times) return;
+  const selection = await publishTimeDialog(ready, skipped);
+  if (!selection) return;
+  const { times, autoPlan, overrides } = selection;
+  if (autoPlan?.assignments.length) await api('/api/auto-schedule/commit', { jobIds: ready.filter(job => !isSocialJob(job)).map(job => job.id), assignments: autoPlan.assignments, overrides, stateRevision: autoPlan.stateRevision, settingsRevision: autoPlan.settingsRevision });
+  const autoIds = new Set(autoPlan?.assignments.map(entry => entry.jobId) || []);
   for (const job of ready.filter(item => !isSocialJob(item))) {
     const value = times.get(job.id);
-    await api('/api/planned-publish-time', { jobId: job.id, at: new Date(value).toISOString() });
+    if (!autoIds.has(job.id)) await api('/api/planned-publish-time', { jobId: job.id, at: new Date(value).toISOString() });
     scheduleInputs.set(job.id, value);
   }
   const failures = [];
@@ -604,10 +629,11 @@ async function refresh() {
       const row = document.createElement('div'); row.className = 'publish-row';
       const time = document.createElement('input'); time.type = 'datetime-local'; time.step = '600'; time.setAttribute('aria-label', '공개 시각'); time.value = scheduleInputs.get(job.id) || initialPublishTime(job); time.oninput = () => scheduleInputs.set(job.id, time.value);
       const missing = missingImages(job);
-      const publish = button(social ? '작성 창 채우기' : '발행', async () => { await publishJob(job, time.value); }, () => missing > 0 ? `이미지 ${missing}장을 아직 만들지 않아 발행할 수 없습니다. 이미지를 만들거나 제안을 제외하세요.` : null);
+      const publish = button(social ? '작성 창 채우기' : '발행', async () => { if (!social && cache.settings.autoSchedule?.enabled) await publishChecked([job]); else await publishJob(job, time.value); }, () => missing > 0 ? `이미지 ${missing}장을 아직 만들지 않아 발행할 수 없습니다. 이미지를 만들거나 제안을 제외하세요.` : null);
       if (!social) row.append(time);
       if (job.status === 'draft' && missing) row.append(button('이미지 만들기', async () => { await generateImagesFor([job.id]); }));
       row.append(publish); panel.append(row);
+      if (job.plannedPublishMeta?.source === 'auto') panel.append(button('자동 배정 되돌리기', async () => { await api('/api/auto-schedule/undo', { batchId: job.plannedPublishMeta.batchId }); await refresh(); }));
       const hint = document.createElement('p'); hint.textContent = missing ? `이미지 ${missing}장을 먼저 만드세요.` : !hasDraftStandard(job) ? '지침 적용 기록이 없어 발행 시 확인 다이얼로그가 열립니다.' : '이미지마다 승인할 필요 없이 발행 한 번으로 진행합니다.'; panel.append(hint);
       if (job.diagnostics?.some(item => item.code === 'source_conflict')) { const label = document.createElement('label'); const conflict = document.createElement('input'); conflict.type = 'checkbox'; conflict.checked = conflictChecks.has(job.id); conflict.onchange = () => conflict.checked ? conflictChecks.add(job.id) : conflictChecks.delete(job.id); label.append(conflict, ' 출처 충돌을 확인했습니다'); panel.append(label); }
       article.append(panel);
@@ -679,15 +705,25 @@ function renderChannelToggles() {
     label.append(text, box); list.append(label);
     if (!SOCIAL_CHANNELS.includes(channel)) { const timeLabel = document.createElement('label'); timeLabel.className = 'channel-default-time'; timeLabel.textContent = `${channelLabels[channel]} 기본 발행 시각`; const time = document.createElement('input'); time.type = 'time'; time.step = '600'; time.name = `publishTime:${channel}`; time.value = cache.settings.publishTimes?.[channel] || ''; timeLabel.append(time); list.append(timeLabel); }
   }
+  const autoLabel = document.createElement('label'); autoLabel.className = 'channel-toggle'; autoLabel.textContent = '발행 시각 자동 배정 (기본 꺼짐)';
+  const autoBox = document.createElement('input'); autoBox.type = 'checkbox'; autoBox.name = 'autoSchedule'; autoBox.checked = cache.settings.autoSchedule?.enabled === true; autoBox.setAttribute('role', 'switch'); autoLabel.append(autoBox); list.append(autoLabel);
+  for (const account of cache.registry.accounts.filter(item => ['naver','tistory'].includes(item.channel))) {
+    const cap = account.channel === 'naver' ? 3 : 2;
+    const label = document.createElement('label'); label.className = 'channel-default-time'; label.textContent = `${channelLabels[account.channel]} ${account.handle} · 하루 상한 ${cap} · 슬롯`;
+    const slots = cache.settings.autoSchedule?.accounts?.[account.id]?.slots || [cache.settings.publishTimes?.[account.channel] || '14:20', '09:00', '20:00'];
+    for (let index = 0; index < 3; index++) { const input = document.createElement('input'); input.type = 'time'; input.step = '600'; input.name = `autoSlot:${account.id}:${index}`; input.value = slots[index] || ''; label.append(input); }
+    list.append(label);
+  }
 }
 document.querySelector('#channel-settings-open').onclick = () => { renderChannelToggles(); document.querySelector('#channel-settings').showModal(); };
 document.querySelector('#channel-settings-cancel').onclick = () => document.querySelector('#channel-settings').close('cancel');
 document.querySelector('#channel-settings-form').onsubmit = async event => {
   event.preventDefault();
-  const channels = Object.fromEntries([...document.querySelectorAll('#channel-toggles input[type="checkbox"]')].map(input => [input.name, input.checked]));
-  const publishTimes = Object.fromEntries([...document.querySelectorAll('#channel-toggles input[type="time"]')].map(input => [input.name.slice('publishTime:'.length), input.value]));
+  const channels = Object.fromEntries([...document.querySelectorAll('#channel-toggles input[type="checkbox"]')].filter(input => TOGGLE_CHANNELS.includes(input.name)).map(input => [input.name, input.checked]));
+  const publishTimes = Object.fromEntries([...document.querySelectorAll('#channel-toggles input[name^="publishTime:"]')].map(input => [input.name.slice('publishTime:'.length), input.value]));
+  const accounts = Object.fromEntries(cache.registry.accounts.filter(item => ['naver','tistory'].includes(item.channel)).map(account => [account.id, { slots: [...document.querySelectorAll('#channel-toggles input[name^="autoSlot:"]')].filter(input => input.name.startsWith(`autoSlot:${account.id}:`)).map(input => input.value).filter(Boolean) }]));
   try {
-    await api('/api/settings', { channels, publishTimes });
+    await api('/api/settings', { channels, publishTimes, autoSchedule: { enabled: document.querySelector('#channel-toggles input[name="autoSchedule"]').checked, accounts } });
     document.querySelector('#channel-settings').close('save');
     await refresh();
     const off = TOGGLE_CHANNELS.filter(channel => !channels[channel]).map(channel => channelLabels[channel]);

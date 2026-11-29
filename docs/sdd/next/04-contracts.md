@@ -16,6 +16,8 @@
 
 선택 채널 발행 창에서 정한 시각은 예약 등록 전에도 작업의 `plannedPublishAt`(UTC ISO 8601)에 저장한다. 예약이 시작되면 기존 `schedule.at`이 실제 예약 목표 시각이다. 채널별 기본 시각은 `next-settings/v1`의 `publishTimes`에 로컬 `HH:mm` 10분 단위로 저장한다. SNS 채널에는 두 시각을 지정하지 않는다.
 
+N-034의 `next-settings/v1.autoSchedule`은 `{ enabled, accounts: { <accountId>: { slots: [HH:mm] } } }`이며 기본 `enabled=false`다. 채널별 하루 상한은 네이버 3·티스토리 2로 고정한다. 슬롯은 로컬 10분 단위이며 07:00 이상 23:00 미만이다. `plannedPublishMeta`는 `{ source: auto|manual, ruleVersion, backlog, batchId, previousAt }`로 배정 출처와 되돌릴 값을 기록한다. 자동 배정 미리보기는 상태·설정 revision과 함께 제시하고, 저장 시 동일 revision과 슬롯 결과를 다시 검사한다. 등록된 예약은 되돌리기 대상이 아니다.
+
 ## 상태와 불변식
 
 - 샘플 규칙은 `proposed → approved`로 전환한다. 미승인 규칙은 기본값으로 사용하지 않는다. `required`와 `preferred`를 구별한다.

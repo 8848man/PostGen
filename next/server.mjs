@@ -20,7 +20,8 @@ import { loadConnectors, registerConnector, inspectConnector, approveConnector }
 import { readConnectedSource, prepareWithMcp, registerScheduledWithMcp, tagsNeedBrowser } from './mcp-client.mjs';
 import { openEditor, resumeEditorSession, readEditorSession, submitPlatformReservation, recheckPlatformReservation } from './browser-adapter.mjs';
 import { loadSettings, updateSettings, channelEnabled } from './settings.mjs';
-import { setPlannedPublishTime } from './core.mjs';
+import { setPlannedPublishTime, undoAutoSchedule } from './core.mjs';
+import { planAutoSchedule } from './auto-schedule.mjs';
 import { codexModelOptions } from './codex-models.mjs';
 import { generateJobDraft } from './draft-job.mjs';
 import { isSocialChannel, SOCIAL_CHANNELS } from '../skill/postgen/scripts/channel-rules.mjs';
@@ -165,6 +166,27 @@ const server = http.createServer(async (req, res) => {
       catch (error) { return json(res, 200, { opened: false, url: target, reason: error.message }); }
     }
     if (url.pathname === '/api/settings') return json(res, 200, { settings: updateSettings(input) });
+    if (url.pathname === '/api/auto-schedule/preview') {
+      const settings = loadSettings();
+      if (!settings.autoSchedule.enabled) throw new Error('발행 시각 자동 배정이 꺼져 있습니다.');
+      return json(res, 200, planAutoSchedule(loadState(), loadRegistry(), settings, input.jobIds || [], new Date(), input.overrides || {}));
+    }
+    if (url.pathname === '/api/auto-schedule/commit') {
+      const settings = loadSettings();
+      if (!settings.autoSchedule.enabled || settings.revision !== input.settingsRevision) throw new Error('자동 배정 설정이 바뀌었습니다. 다시 미리 보세요.');
+      const batchId = crypto.randomUUID();
+      const state = mutateState(current => {
+        if (current.revision !== input.stateRevision) throw new Error('작업이 바뀌었습니다. 자동 배정을 다시 미리 보세요.');
+        const plan = planAutoSchedule(current, loadRegistry(), settings, input.jobIds || [], new Date(), input.overrides || {});
+        if (plan.assignments.length !== input.assignments?.length || plan.assignments.some((entry, index) => entry.jobId !== input.assignments[index]?.jobId || entry.at !== input.assignments[index]?.at)) throw new Error('빈 슬롯이 바뀌었습니다. 자동 배정을 다시 미리 보세요.');
+        let next = current;
+        for (const entry of plan.assignments) next = setPlannedPublishTime(next, entry.jobId, entry.at, { backlog: entry.backlog, batchId });
+        next.revision = current.revision + 1;
+        return next;
+      });
+      return json(res, 200, { state, batchId });
+    }
+    if (url.pathname === '/api/auto-schedule/undo') return json(res, 200, { state: mutateState(current => { const next = undoAutoSchedule(current, input.batchId); next.revision = current.revision + 1; return next; }) });
     if (url.pathname === '/api/connector') return json(res, 200, { connectors: registerConnector(input) });
     if (url.pathname === '/api/connector/inspect') return json(res, 200, await inspectConnector(input.id));
     if (url.pathname === '/api/connector/approve') return json(res, 200, { connectors: approveConnector(input.id, input.fingerprint) });
