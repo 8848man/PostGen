@@ -70,6 +70,13 @@ try {
   await autoDialog.getByText(/사람이 정한 기존 시각/).waitFor();
   assert.match(await autoDialog.textContent(), /사람이 정한 기존 시각/);
   await autoDialog.getByRole('button', { name: '취소' }).click();
+  await page.route('**/api/auto-schedule/preview', route => route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: '미리보기 서비스에 연결할 수 없습니다.' }) }));
+  await page.getByRole('button', { name: '선택 채널 발행' }).click();
+  const failedDialog = page.getByRole('dialog', { name: '발행 시각 선택' });
+  await failedDialog.getByRole('checkbox', { name: '자동 배정' }).check();
+  await failedDialog.getByRole('alert').getByText('미리보기 서비스에 연결할 수 없습니다.').waitFor();
+  assert.equal(await failedDialog.getByRole('checkbox', { name: '자동 배정' }).isChecked(), false);
+  await failedDialog.getByRole('button', { name: '취소' }).click();
   console.log('Publish time dashboard smoke passed: defaults, batch selection, exclusions, social channel, saved cards');
 } finally {
   await browser?.close();
