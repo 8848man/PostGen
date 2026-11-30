@@ -107,10 +107,13 @@ function postingAccounts() {
 async function withAutomationRecord(jobId, step, action) {
   try { return await action(); }
   catch (error) {
-    try { mutateState(current => recordAutomationError(current, jobId, { step, stage: error?.stage, message: error?.message || String(error) })); }
+    try { mutateState(current => recordAutomationError(current, jobId, { step, stage: error?.stage || step, message: error?.message || String(error) })); }
     catch (recordError) { process.stderr.write(`Automation error record failed: ${recordError.message}\n`); }
     throw error;
   }
+}
+function recordAutomationStop(jobId, step, stage, message) {
+  return mutateState(current => recordAutomationError(current, jobId, { step, stage, message }));
 }
 async function registerBrowserReservation(jobId, sessionId) {
   const job = loadState().jobs.find(item => item.id === jobId);
@@ -123,10 +126,10 @@ async function registerBrowserReservation(jobId, sessionId) {
       submitting = true;
     });
     if (!submitting) throw new Error('Platform submission did not start');
-    const state = result.verified ? mutateState(current => confirmPlatformSchedule(current, jobId, result)) : mutateState(current => markScheduleUnknown(current, jobId, result.reason));
+    const state = result.verified ? mutateState(current => confirmPlatformSchedule(current, jobId, result)) : mutateState(current => recordAutomationError(markScheduleUnknown(current, jobId, result.reason), jobId, { step: 'registration', stage: '예약 결과 확인', message: result.reason }));
     return { result, state };
   } catch (error) {
-    const failure = { step: 'registration', stage: error?.stage, message: error?.message || String(error) };
+    const failure = { step: 'registration', stage: error?.stage || 'registration', message: error?.message || String(error) };
     if (!submitting) return { result: { verified: false, reason: String(failure.message).slice(0,300), notSubmitted: true }, state: mutateState(current => recordAutomationError(current, jobId, failure)) };
     const state = mutateState(current => recordAutomationError(markScheduleUnknown(current, jobId, failure.message), jobId, failure));
     return { result: { verified: false, reason: String(error.message).slice(0,300) }, state };
@@ -372,32 +375,43 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/api/prepare-browser') {
       const job = loadState().jobs.find(item => item.id === input.jobId);
-      const account = loadRegistry().accounts.find(item => item.id === job?.accountId);
-      if (job?.status !== 'preparing' || !account) throw new Error('Job is not preparing');
-      const result = await withAutomationRecord(job.id, 'prepare-browser', () => openEditor({ ...job, channel: account.channel }, input.editorUrl || editorUrlFor(account), input.mapping || null));
-      if (result.loginRequired) return json(res, 200, result);
-      const state = mutateState(current => reviewPreparation(current, job.id, result.editor));
-      return json(res, 200, { ...result, state });
+      return await withAutomationRecord(input.jobId, 'prepare-browser', async () => {
+        const account = loadRegistry().accounts.find(item => item.id === job?.accountId);
+        if (job?.status !== 'preparing' || !account) throw new Error('Job is not preparing');
+        const result = await openEditor({ ...job, channel: account.channel }, input.editorUrl || editorUrlFor(account), input.mapping || null);
+        if (result.loginRequired) return json(res, 200, { ...result, state: recordAutomationStop(job.id, 'prepare-browser', '로그인 대기', result.message) });
+        const state = mutateState(current => reviewPreparation(current, job.id, result.editor));
+        return json(res, 200, { ...result, state });
+      });
     }
     if (url.pathname === '/api/prepare-browser/resume') {
       const job = loadState().jobs.find(item => item.id === input.jobId);
-      const account = loadRegistry().accounts.find(item => item.id === job?.accountId);
-      if (job?.status !== 'preparing' || !account) throw new Error('Job is not preparing');
-      const result = await withAutomationRecord(job.id, 'prepare-browser', () => resumeEditorSession(input.sessionId, { ...job, channel: account.channel }));
-      const state = mutateState(current => reviewPreparation(current, job.id, result.editor));
-      return json(res, 200, { ...result, state });
+      return await withAutomationRecord(input.jobId, 'prepare-browser', async () => {
+        const account = loadRegistry().accounts.find(item => item.id === job?.accountId);
+        if (job?.status !== 'preparing' || !account) throw new Error('Job is not preparing');
+        const result = await resumeEditorSession(input.sessionId, { ...job, channel: account.channel });
+        const state = mutateState(current => reviewPreparation(current, job.id, result.editor));
+        return json(res, 200, { ...result, state });
+      });
     }
     if (url.pathname === '/api/registration/browser') {
       const job = loadState().jobs.find(item => item.id === input.jobId);
-      if (isSocialChannel(loadRegistry().accounts.find(item => item.id === job?.accountId)?.channel)) throw new Error('This channel is posted by the user from the filled composer; mark it published after posting');
+      if (isSocialChannel(loadRegistry().accounts.find(item => item.id === job?.accountId)?.channel)) {
+        const message = 'This channel is posted by the user from the filled composer; mark it published after posting';
+        recordAutomationStop(job.id, 'registration', '채널 확인', message);
+        throw new Error(message);
+      }
       return json(res, 200, await registerBrowserReservation(input.jobId, input.sessionId));
     }
     if (url.pathname === '/api/registration/recheck') {
       const job = loadState().jobs.find(item => item.id === input.jobId);
       const account = loadRegistry().accounts.find(item => item.id === job?.accountId);
       if (job?.status !== 'unknown' || !account) throw new Error('Only an uncertain reservation can be re-checked');
-      const result = await recheckPlatformReservation({ ...job, channel: account.channel });
-      return json(res, 200, { result, state: result.verified ? mutateState(current => confirmUnknownSchedule(current, job.id, result)) : loadState() });
+      return await withAutomationRecord(job.id, 'registration-recheck', async () => {
+        const result = await recheckPlatformReservation({ ...job, channel: account.channel });
+        const state = result.verified ? mutateState(current => confirmUnknownSchedule(current, job.id, result)) : recordAutomationStop(job.id, 'registration-recheck', '예약 목록 확인', result.reason || 'Reservation not verified');
+        return json(res, 200, { result, state });
+      });
     }
     if (url.pathname === '/api/registration/mcp') {
       const job = loadState().jobs.find(item => item.id === input.jobId);
