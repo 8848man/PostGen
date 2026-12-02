@@ -1,12 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { loadState, saveState, setDraft } from '../next/core.mjs';
+import { loadState, saveState, setDraft, reviewPreparation } from '../next/core.mjs';
 
 const testsRoot = path.resolve('tests');
 const dir = fs.mkdtempSync(path.join(testsRoot, '.postgen-server-'));
 if (!path.resolve(dir).startsWith(testsRoot + path.sep)) throw new Error('Smoke data is outside the tests directory');
 const child = spawn(process.execPath, [path.resolve('next/server.mjs')], { env: { ...process.env, POSTGEN_DATA_DIR: dir, POSTGEN_NEXT_DIR: path.join(dir, 'next') }, stdio: ['ignore','pipe','pipe'], windowsHide: true });
+child.stderr.pipe(process.stderr);
 try {
   const launch = await Promise.race([
     new Promise((resolve, reject) => { let output = ''; child.stdout.on('data', part => { output += part; if (output.includes('\n')) resolve(output.trim()); }); child.on('error', reject); child.on('exit', code => reject(new Error(`Server exited: ${code}`))); }),
@@ -44,6 +45,17 @@ try {
   if (scheduled.state.jobs[0].status !== 'awaiting_registration') throw new Error('Job was not queued for platform registration');
   const preparing = await api('/api/start', { jobId });
   if (preparing.state.jobs[0].status !== 'preparing') throw new Error('Job was not prepared for platform registration');
+  await api('/api/prepare-browser', { jobId, editorUrl: 'https://example.com/editor' }).then(() => { throw new Error('Disallowed editor URL was accepted'); }, () => {});
+  let automation = (await api('/api/state')).state.jobs[0].automationError;
+  if (automation?.step !== 'prepare-browser' || automation.stage !== 'prepare-browser' || !automation.message.includes('not allowed')) throw new Error('Editor launch failure was not recorded');
+  await api('/api/prepare-browser/resume', { jobId, sessionId: 'missing' }).then(() => { throw new Error('Missing editor session was accepted'); }, () => {});
+  automation = (await api('/api/state')).state.jobs[0].automationError;
+  if (automation?.step !== 'prepare-browser' || !automation.message.includes('Unknown editor session')) throw new Error('Editor resume failure was not recorded');
+  const ready = loadState(jobsFile);
+  saveState(reviewPreparation(ready, jobId, { editorUrl: 'https://blog.naver.com/smoke', visibleAccount: 'smoke', title: 'Approved title', body: 'Approved body', uploadedImages: ['image-1'] }), ready.revision, jobsFile);
+  const failedRegistration = await api('/api/registration/browser', { jobId, sessionId: 'missing' });
+  automation = failedRegistration.state.jobs[0].automationError;
+  if (!failedRegistration.result.notSubmitted || automation?.step !== 'registration' || automation.stage !== 'registration' || !automation.message.includes('Editor session')) throw new Error('Pre-submit registration failure was not recorded');
   const stored = JSON.parse(fs.readFileSync(jobsFile, 'utf8'));
   stored.jobs[0].createdAt = '2026-01-01T00:00:00Z';
   fs.writeFileSync(jobsFile, JSON.stringify(stored));
