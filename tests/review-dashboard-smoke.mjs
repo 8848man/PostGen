@@ -91,6 +91,11 @@ try {
   card = await progressFor(['registered', 'draft']);
   assert.match(card.text, /일부 채널 예약 등록됨 · 예약 1 · 발행 0\/2/);
   assert.match(card.className, /\bin-progress\b/);
+  await page.unroute('**/api/state');
+  await page.route('**/api/state', async route => { const response = await route.fetch(); const body = await response.json(); body.state.jobs = []; body.registry.accounts = []; await route.fulfill({ response, json: body }); });
+  await page.reload();
+  await page.getByText('등록된 원본이 없습니다. 아래 계정·자료·제작 설정에서 계정을 추가하고 새 글을 만드세요.').waitFor();
+  await page.getByText('원본을 선택하면 계정별 글이 여기에 표시됩니다.').waitFor();
   process.stdout.write('Review dashboard smoke passed: source, channel selection, body, rejection, one-click reservation, recovery, scheduled campaign state\n');
 } finally {
   if (browser) await browser.close();

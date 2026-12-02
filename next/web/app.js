@@ -89,7 +89,7 @@ function publishTimeDialog(ready, skipped) {
       for (const entry of plan.warnings) if (!overrides[entry.jobId] && !entry.reason.includes('기존 시각')) fields.get(entry.jobId).value = '';
       autoDetails.textContent = [...plan.assignments.map(entry => `${channelName(entry.jobId)}: ${entry.reason}`), ...plan.warnings.map(entry => `${channelName(entry.jobId)}: ${entry.reason}`)].join(' / ');
     };
-    auto.onchange = async () => { if (auto.checked) { batch.checked = false; batchTime.disabled = true; for (const field of fields.values()) field.disabled = false; try { await preview(); } catch (error) { auto.checked = false; error.textContent = error.message; } } else { autoPlan = null; autoDetails.textContent = ''; for (const [id, field] of fields) field.value = original.get(id); for (const id of Object.keys(overrides)) delete overrides[id]; } };
+    auto.onchange = async () => { if (auto.checked) { batch.checked = false; batchTime.disabled = true; for (const field of fields.values()) field.disabled = false; try { await preview(); } catch (failure) { auto.checked = false; error.textContent = failure.message; } } else { autoPlan = null; autoDetails.textContent = ''; for (const [id, field] of fields) field.value = original.get(id); for (const id of Object.keys(overrides)) delete overrides[id]; } };
     const heading = document.createElement('h3'); heading.textContent = '각자 발행'; form.append(heading);
     for (const job of ready) {
       const label = document.createElement('label'); label.className = 'publish-time-channel';
@@ -469,7 +469,7 @@ async function refresh() {
   if (rememberedJob) selectedCampaignId = rememberedJob.campaignId || rememberedJob.id;
   if (!campaigns.has(selectedCampaignId)) selectedCampaignId = activeCampaigns.find(([, group]) => group.some(job => job.status === 'draft' && job.draft?.images?.length))?.[0] || activeCampaigns.find(([, group]) => group.some(job => job.status === 'draft'))?.[0] || activeCampaigns[0]?.[0] || sortedCampaigns[0]?.[0] || null;
   const campaignList = document.querySelector('#campaigns'); campaignList.replaceChildren(...activeCampaigns.map(([key, group]) => campaignCard(key, group)));
-  if (!activeCampaigns.length) { const empty = document.createElement('p'); empty.className = 'empty'; empty.textContent = archivedCampaigns.length ? '진행 중인 원본이 없습니다. 지난 원본은 아래 창고에 있습니다.' : '등록된 원본이 없습니다.'; campaignList.append(empty); }
+  if (!activeCampaigns.length) { const empty = document.createElement('p'); empty.className = 'empty'; empty.textContent = archivedCampaigns.length ? '진행 중인 원본이 없습니다. 지난 원본은 아래 창고에 있습니다.' : '등록된 원본이 없습니다. 아래 계정·자료·제작 설정에서 계정을 추가하고 새 글을 만드세요.'; campaignList.append(empty); }
   limitVisibleCards(campaignList, VISIBLE_SOURCES);
   const archive = document.querySelector('#archive');
   archive.hidden = archivedCampaigns.length === 0;
@@ -496,6 +496,7 @@ async function refresh() {
   for (const id of [...checkedChannels]) if (!group.some(job => job.id === id && jobOn(job))) checkedChannels.delete(id);
   if (group.length) channelJobs.append(channelBulkBar(group));
   for (const job of group) channelJobs.append(channelPick(job));
+  if (!group.length) { const empty = document.createElement('p'); empty.className = 'empty'; empty.textContent = '원본을 선택하면 계정별 글이 여기에 표시됩니다.'; channelJobs.append(empty); }
   const jobs = document.querySelector('#jobs'); jobs.replaceChildren();
   if (!selectedJobId) { const empty = document.createElement('p'); empty.className = 'empty'; empty.textContent = '왼쪽에서 원본을 선택하세요.'; jobs.append(empty); }
   for (const job of cache.state.jobs.filter(item => item.id === selectedJobId)) {
