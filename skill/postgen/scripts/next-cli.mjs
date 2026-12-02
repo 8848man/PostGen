@@ -75,7 +75,10 @@ async function run(args) {
   if (command === 'generate') {
     const provider = args.includes('--provider') ? args[args.indexOf('--provider') + 1] : undefined;
     const { generateJobDraft } = await import('../../../next/draft-job.mjs');
-    return job((await generateJobDraft(id, { provider })).state, id);
+    const generated = job((await generateJobDraft(id, { provider })).state, id);
+    const imageWarning = generated.diagnostics.find(item => item.code === 'image_scenes_missing');
+    if (imageWarning) process.stderr.write(`Warning: ${imageWarning.message}\n`);
+    return generated;
   }
   if (command === 'approve') return job(update(state => approveDraft(state, id, { conflictAcknowledged: args.includes('--conflicts-reviewed') })), id);
   if (command === 'schedule') return job(update(state => scheduleJob(state, id, args[2])), id);

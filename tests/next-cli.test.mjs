@@ -102,6 +102,7 @@ test('CLI drafts drop a supplied standard record and generate uses the standard 
     assert.equal(prompted.standard, standard);
     const job = loadState().jobs[0];
     assert.equal(job.draft.standard.sha256, standard.sha256);
+    assert.deepEqual(job.diagnostics.filter(item => item.code === 'image_scenes_missing'), [{ code: 'image_scenes_missing', message: 'Draft has no image scene suggestions; review images before approving.' }]);
     assert.deepEqual(job.modelUsage.map(entry => entry.step), ['plan-and-draft']);
     assert.deepEqual(usageEntries.map(entry => entry.step), ['plan-and-draft']);
   } finally {
