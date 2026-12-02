@@ -63,7 +63,14 @@ Windows에서 파일을 고칠 때는 패치·편집 도구나 디스크에 저�
 
 원문 한 건마다 `account-registry.json`에 등록된 **모든 게시 계정**의 글을 만든다(N-028). 새 작업은 `next-cli create`에 `allRegisteredAccounts: true`를 전달해 같은 캠페인으로 묶는다. 기존 캠페인에 빠진 계정이 있으면 `complete-accounts <jobId>`로 해당 계정만 추가한다. 공통 `plan` 뒤 각 계정의 초안은 `next-cli generate <jobId>`로 만든다. 이 명령은 검토 화면의 초안 생성과 같은 경로로 채널별 Assets Manager 표준과 승인된 골든 샘플 규칙을 생성 프롬프트에 넣고 표준 기록·사용량을 남긴다. 에이전트가 본문을 직접 써서 `draft`로 저장하면 넘긴 표준 기록은 버려지고 "표준 미검증" 초안이 되므로 원문 초안에 쓰지 않는다(2026-11-26 원문 16건이 표준 없이 작성된 사례). 그 뒤 `coverage <jobId>`에서 모든 등록 계정이 `draft`인지 확인한다. 일부 실패 시 이미 만든 다른 계정의 초안은 덮어쓰지 않는다.
 
-초안의 `images`에는 본문 내용에 맞는 이미지 장면 제안과 배치 위치를 포함한다. 이미지 파일을 지금 생성하지 않아도 장면 제안은 작성한다. 이미지 없이 진행하려면 그 선택을 명시하고 CLI 경고를 확인한다.
+초안의 `images`에는 본문 내용에 맞는 이미지 장면 제안과 배치 위치를 포함한다. 이미지 파일을 지금 생성하지 않아도 장면 제안은 작성한다. 이미지 없이 진행하려면 그 선택을 명시하고 CLI 경고를 확인한다. `generate`는 이미지 장면 제안이 0건이어도 경고를 내지 않으므로, 생성 뒤 `show <jobId>`로 계정마다 `draft.images` 개수를 확인한다. X처럼 짧은 채널도 0건이면 세션 요약·보고에 경고로 적는다(계정·작업 ID·0건). 조용히 통과시키지 않는다(ISSUE-129·141).
+
+#### 생성 실행 순서
+
+1. **환경 설정(같은 셸)**: `generate` 전에 같은 셸 세션에서 `POSTGEN_ASSETS_CLI`(Assets Manager `app/core/cli.py` 경로)를 별도 명령으로 먼저 설정한다. 작업 트리에는 Assets Manager CLI가 없으므로, 설정하지 않으면 `generate`가 "Configure POSTGEN_ASSETS_CLI" 오류로 멈춘다(ISSUE-127). `npm run cli`가 검토 화면 데이터 폴더를 찾지 못할 때만 같은 셸에서 `POSTGEN_DATA_DIR`도 먼저 설정한다. 두 값 모두 `generate`를 실행할 셸에서 설정해야 하며, 다른 셸·창에서 설정한 값은 전달되지 않는다. 명령 앞에 붙이지 말고(위 "작업 경계" 규칙) 설정 명령과 `npm run cli -- generate <jobId>`를 따로 실행한다.
+2. **입력은 UTF-8 파일로**: `create`·`plan`·`draft`처럼 표준 입력 JSON을 받는 `next-cli` 명령에는 PowerShell 텍스트 파이프(`Get-Content ... | npm run cli -- create`, `'...' | ...`)를 쓰지 않는다. PowerShell 5.1 파이프는 한글을 `?`로 바꿔 원문 스냅샷·캠페인 이름·독자 설정을 훼손한다(ISSUE-135·142). JSON을 UTF-8 파일로 저장한 뒤 바이트를 그대로 넘기는 리디렉션으로 전달한다. PowerShell에서는 `cmd /c "npm run cli -- create < input.json"`, Git Bash에서는 `npm run cli -- create < input.json`. 만든 뒤 `show <jobId>`로 저장된 원문 스냅샷에 `?`가 아닌 한글이 남았는지 확인한다.
+3. **실패하면 기존 캠페인에서 이어 생성**: `generate`가 환경 설정 누락·표준 조회 실패 등으로 멈추면 새 캠페인을 만들지 않는다(`create`를 다시 실행하지 않는다). 원인(환경 변수 등)을 고친 뒤 기존 캠페인의 `coverage <jobId>`로 `draft`가 아닌 계정을 찾아 그 작업만 `generate <jobId>`로 다시 실행한다. 빠진 계정이 있으면 `complete-accounts <jobId>`로 추가한다. 새 캠페인을 만들면 검토 화면에 같은 원문의 중복·미완료 작업이 남는다. `create` 입력 자체가 손상된 작업(예: 원문 스냅샷이 `?`로 바뀜)은 이어 생성할 수 없으므로 지우지 말고 작업 ID를 보고하며, 새 캠페인으로 다시 만들지는 사용자에게 확인한다.
+4. **확인**: `coverage <jobId>`로 모든 등록 계정이 `draft`인지, `show <jobId>`로 이미지 장면 제안 개수를 확인해 보고한다.
 
 - 검토 화면 런처(`start-postgen-review.cmd` → `scripts/open-review.mjs`)는 `POSTGEN_DATA_DIR` 환경 변수가 있으면 그 폴더를, 없으면 기존 포스팅용 크롬 데이터 폴더(`%USERPROFILE%\Documents\ChatGPT\new_sample\postgen-data`)를 쓴다. 작업을 만드는 명령은 같은 폴더를 쓰는 `npm run cli -- <명령>`으로 실행한다.
 - 실행 도구 환경의 기본 PostGen 데이터 경로는 검토 화면과 다를 수 있고, 빈 계정 등록부일 수 있다(ISSUE-086). 작업을 만들기 전에 그 폴더의 `account-registry.json`에 대상 게시 계정이 있고 `next/jobs.json`에 기존 작업이 보이는지 확인한다. 둘 다 비어 있으면 작업을 만들지 말고 사용자에게 데이터 폴더를 묻는다.
