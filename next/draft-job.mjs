@@ -48,7 +48,7 @@ export async function generateJobDraft(jobId, { provider, model } = {}, deps = {
   // Reported at generation too (next-cli `generate` prints diagnostics); the review screen reads draft.lengthCheck.
   const length = checkLengthFloor(output.draft.body, output.draft.standard?.length);
   if (length?.below) output.diagnostics.push({ code: 'length_below_standard', message: lengthFloorMessage(length) });
-  if (output.draft.images.length === 0) output.diagnostics.push({ code: 'image_scenes_missing', message: 'Draft has no image scene suggestions; review images before approving.' });
+  if (account.channel !== 'x' && output.draft.images.length === 0) output.diagnostics.push({ code: 'image_scenes_missing', message: 'Draft has no image scene suggestions; review images before approving.' });
   usageEntries.push({ step, usage: output.usage });
   mutateState(latest => recordModelUsage(latest, job.id, step, output.usage));
   const state = mutateState(latest => setDraft(latest, job.id, output.draft, output.diagnostics, { channel: account.channel }));
