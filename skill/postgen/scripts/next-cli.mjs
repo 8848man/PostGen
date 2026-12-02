@@ -64,7 +64,7 @@ async function run(args) {
     const registry = loadRegistry(), current = loadState(), target = job(current, id);
     const account = registry.accounts.find(item => item.id === target.accountId);
     const draft = input();
-    if (!Array.isArray(draft.images) || draft.images.length === 0) {
+    if (account?.channel !== 'x' && (!Array.isArray(draft.images) || draft.images.length === 0)) {
       process.stderr.write('Warning: draft has no image scene suggestions; review images before approving.\n');
     }
     // A host-written draft did not go through the standard prompt, so a supplied standard record is dropped: the draft
