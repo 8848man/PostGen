@@ -515,22 +515,26 @@ function monthSteps(currentYear, currentMonth, target) {
   if (steps < 0 || steps > 12) throw new Error('Publication date must be within the next 12 months');
   return steps;
 }
+// Labels of the publish panel's own tag controls. They are never registered tags.
+// ISSUE-161: the live panel kept reading "태그 편집" as a tag after #55 because the
+// label is not inside a <button>, so the label itself is excluded, whatever element holds it.
+export const NAVER_TAG_CONTROL_LABELS = Object.freeze(['태그 편집']);
 async function naverTagItems(frame) {
   // Read individual text nodes in the tag controls. A substring in another tag is not a confirmed tag.
-  return frame.locator('[class*="tag"]').evaluateAll(elements => {
+  return frame.locator('[class*="tag"]').evaluateAll((elements, controlLabels) => {
     const values = new Set();
     for (const element of elements) {
       const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
       while (walker.nextNode()) {
         // The tag panel also contains controls such as "태그 편집". Their labels
-        // are not registered tags, even when an ancestor has a tag class.
-        if (walker.currentNode.parentElement?.closest('button, [role="button"], label')) continue;
+        // and screen-reader-only (.blind) text are not registered tags, even when an ancestor has a tag class.
+        if (walker.currentNode.parentElement?.closest('button, [role="button"], label, .blind')) continue;
         const value = walker.currentNode.nodeValue.trim().replace(/^#/, '');
-        if (value) values.add(value);
+        if (value && !controlLabels.includes(value)) values.add(value);
       }
     }
     return [...values];
-  });
+  }, NAVER_TAG_CONTROL_LABELS);
 }
 
 export function assertNaverBodyHasNoHashtags(body, tags = []) {
