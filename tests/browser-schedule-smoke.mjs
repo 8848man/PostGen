@@ -57,6 +57,17 @@ try {
   const editControlFrame = autoTaggedFrame.replace('<div class="tag_editor">', '<div class="tag_editor"><button class="tag_edit">태그 편집</button>');
   await page.locator('#mainFrame').evaluate((element, html) => { element.srcdoc = html; }, editControlFrame);
   await configurePlatformReservation(page, 'naver', at.toISOString(), ['PostGen', '글검토']);
+  // ISSUE-161: after #55 the real panel still read "태그 편집" as the first tag, so the label is not
+  // inside a <button>. Cover non-button forms: a clickable span, screen-reader-only text, a plain heading.
+  for (const control of ['<span class="tag_edit" onclick="void 0">태그 편집</span>', '<a href="#" class="tag_edit_btn"><span class="blind">태그 편집</span></a>', '<strong class="tag_title">태그 편집</strong>']) {
+    const labelFrame = autoTaggedFrame.replace('<div class="tag_editor">', `<div class="tag_editor">${control}`);
+    await page.locator('#mainFrame').evaluate((element, html) => { element.srcdoc = html; }, labelFrame);
+    await configurePlatformReservation(page, 'naver', at.toISOString(), ['PostGen', '글검토']);
+    // The label must not stop entry of approved tags that are not yet registered either.
+    const missingFrame = taggedFrame.replace('<div class="tag_editor">', `<div class="tag_editor">${control}`);
+    await page.locator('#mainFrame').evaluate((element, html) => { element.srcdoc = html; }, missingFrame);
+    await configurePlatformReservation(page, 'naver', at.toISOString(), ['PostGen', '글검토']);
+  }
   const misleadingFrame = frame.replace('<input id="open_public"', `<div class="tag_editor"><span>PostGen2</span><input placeholder="태그 입력" onkeydown="if(event.key==='Enter')this.value=''"></div><input id="open_public"`).replace('<input id="radio_time2"', '<label for="radio_time2">예약</label><input id="radio_time2"');
   await page.locator('#mainFrame').evaluate((element, html) => { element.srcdoc = html; }, misleadingFrame);
   await assert.rejects(configurePlatformReservation(page, 'naver', at.toISOString(), ['PostGen']), /tags differ from approved draft/);
