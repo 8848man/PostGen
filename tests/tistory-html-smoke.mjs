@@ -2,6 +2,7 @@
 import { chromium } from 'playwright-core';
 import path from 'node:path';
 import { fillNativeEditorPage, readTistoryBlocks } from '../next/browser-adapter.mjs';
+import { managedSmokeImage } from './managed-image.mjs';
 
 const editorPage = `<!doctype html><meta charset="utf-8">
 <input id="post-title-inp">
@@ -25,7 +26,8 @@ const editorPage = `<!doctype html><meta charset="utf-8">
 
 const body = ['도입 문단입니다.', '', '목차', '1. 첫째 방법', '2. 둘째 방법', '', '1. 첫째 방법', '① 작은 항목', '설명 문단입니다.', '- 횟수: 하루 한 번', '✔ 정리 방법: 오늘 해 보세요.', '2. 둘째 방법', 'Q1. 매일 해야 하나요?', '네, 짧게라도 좋습니다.'].join('\n');
 const headings = ['1. 첫째 방법', '① 작은 항목', '2. 둘째 방법'];
-const imagePath = path.resolve('tests/fixtures/postgen-editor-test.png');
+const managed = managedSmokeImage(path.resolve('tests/fixtures/postgen-editor-test.png'));
+const imagePath = managed.file;
 const job = (images) => ({ channel: 'tistory', accountHandle: 'me', draft: { title: '제목', body, headings, images } });
 
 const browser = await chromium.launch({ channel: 'msedge', headless: true });
@@ -53,4 +55,4 @@ try {
   catch (error) { rejected = /inside a list/.test(error.message); }
   if (!rejected) throw new Error('Image inside a list was not rejected');
   process.stdout.write('Tistory HTML input, readback and image position dry run passed\n');
-} finally { await browser.close(); }
+} finally { await browser.close(); managed.close(); }

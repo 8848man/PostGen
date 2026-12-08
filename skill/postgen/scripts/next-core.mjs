@@ -6,6 +6,7 @@ import { cleanTags, projectNameForSources, projectTitle, withNaverTagLine } from
 import { imagePositionAllowed, settleImagePosition, unmatchedHeadings } from './body-structure.mjs';
 import { isSocialChannel, socialDraftProblems } from './channel-rules.mjs';
 import { checkLengthFloor } from './length-rule.mjs';
+import { redactSensitiveText, assertSafePublication } from '../../../next/redact.mjs';
 
 const VERSION = 'postgen-next/v1';
 const DAY = 86_400_000;
@@ -15,6 +16,15 @@ export const nextPath = () => path.join(process.env.POSTGEN_NEXT_DIR || path.joi
 export const emptyState = () => ({ schemaVersion: VERSION, revision: 0, jobs: [], retentionTrash: [] });
 const nonempty = (value, max = 100_000) => typeof value === 'string' && value.trim().length > 0 && value.length <= max;
 const iso = value => typeof value === 'string' && Number.isFinite(Date.parse(value));
+const safeSources = sources => sources.map(source => {
+  const text = redactSensitiveText(source.text);
+  return { ...source, ref: redactSensitiveText(source.ref), text, ...(text !== source.text && source.sha256 ? { sha256: crypto.createHash('sha256').update(text).digest('hex') } : {}) };
+});
+const imageStateFields = ['generatedPath', 'pendingPath', 'pendingUsage', 'pendingCheck', 'previousPendingPath', 'previousPendingUsage', 'previousPendingCheck', 'generationUsage', 'generationAttempts', 'generationHistory', 'check', 'assetId'];
+const safeImage = (image, previous) => ({
+  id: image.id, kind: image.kind, description: redactSensitiveText(image.description), afterParagraph: image.afterParagraph,
+  ...(previous?.description === image.description ? Object.fromEntries(imageStateFields.filter(key => Object.hasOwn(previous, key)).map(key => [key, previous[key]])) : {})
+});
 export const hasDraftStandard = draft => !!(draft?.standard && nonempty(draft.standard.set, 120) && /^[0-9a-f]{64}$/.test(draft.standard.sha256));
 
 export function validateState(state) {
@@ -141,7 +151,7 @@ export function createJob(state, { accountId, accountHandle = accountId, audienc
   if (!nonempty(accountId, 80) || !nonempty(audience, 500) || !nonempty(goal, 500) || !Array.isArray(sources) || !sources.length) throw new Error('Account, audience, goal, and selected sources are required');
   const next = structuredClone(validateState(state));
   const now = new Date().toISOString();
-  next.jobs.push({ id: crypto.randomUUID(), campaignId: crypto.randomUUID(), accountId, accountHandle, audience, goal, model, imageProvider, projectName: projectName || projectNameForSources(sources), sources, plan: null, status: 'selected', draft: null, approval: null, schedule: null, diagnostics: [], createdAt: now, updatedAt: now });
+  next.jobs.push({ id: crypto.randomUUID(), campaignId: crypto.randomUUID(), accountId, accountHandle, audience, goal, model, imageProvider, projectName: projectName || projectNameForSources(sources), sources: safeSources(sources), plan: null, status: 'selected', draft: null, approval: null, schedule: null, diagnostics: [], createdAt: now, updatedAt: now });
   next.revision++;
   return validateState(next);
 }
@@ -154,7 +164,7 @@ export function createCampaign(state, { accounts, audience, sources, model = 'co
   for (const account of accounts) {
     if (!nonempty(account.id, 80) || !nonempty(account.handle, 200) || !nonempty(account.goal, 500) || uniqueAccounts.has(account.id)) throw new Error('Invalid campaign account');
     uniqueAccounts.add(account.id);
-    next.jobs.push({ id: crypto.randomUUID(), campaignId, accountId: account.id, accountHandle: account.handle, audience, goal: account.goal, model, imageProvider, projectName: projectName || projectNameForSources(sources), sources: structuredClone(sources), plan: null, status: 'selected', draft: null, approval: null, schedule: null, diagnostics: [], createdAt: now, updatedAt: now });
+    next.jobs.push({ id: crypto.randomUUID(), campaignId, accountId: account.id, accountHandle: account.handle, audience, goal: account.goal, model, imageProvider, projectName: projectName || projectNameForSources(sources), sources: safeSources(sources), plan: null, status: 'selected', draft: null, approval: null, schedule: null, diagnostics: [], createdAt: now, updatedAt: now });
   }
   next.revision++;
   return validateState(next);
@@ -184,7 +194,8 @@ export function setCampaignPlan(state, campaignId, plan) {
   const next = structuredClone(validateState(state));
   const jobs = next.jobs.filter(job => job.campaignId === campaignId);
   if (!jobs.length || jobs.some(job => job.status !== 'selected' && job.status !== 'draft')) throw new Error('Campaign is not ready for planning');
-  for (const job of jobs) { job.plan = structuredClone(plan); job.updatedAt = new Date().toISOString(); }
+  const safePlan = { ...plan, angle: redactSensitiveText(plan.angle), keyClaims: plan.keyClaims.map(item => ({ ...item, text: redactSensitiveText(item.text) })), conflicts: plan.conflicts.map(item => ({ ...item, description: redactSensitiveText(item.description) })) };
+  for (const job of jobs) { job.plan = structuredClone(safePlan); job.updatedAt = new Date().toISOString(); }
   next.revision++;
   return validateState(next);
 }
@@ -218,9 +229,10 @@ export function setDraft(state, id, draft, diagnostics = [], { channel = null } 
     const tags = cleanTags(draft.tags || []);
     const tagged = channel === 'naver' ? withNaverTagLine(draft.body, tags, job.draft?.tags || []) : { body: draft.body, paragraphShift: 0 };
     // Positions inside the table of contents or a list move to the subheading / the block before the list.
-    const images = (draft.images || []).map(image => ({ ...image, afterParagraph: settleImagePosition(tagged.body, draft.headings || [], image.afterParagraph + tagged.paragraphShift) }));
-    job.draft = { title: projectTitle(draft.title, job.projectName || projectNameForSources(job.sources)), tags, body: tagged.body, claims: draft.claims || [], images, headings: draft.headings || [], imagePlanApproved: draft.imagePlanApproved || false, evaluation: draft.evaluation || null, standard: draft.standard || null, lengthCheck: checkLengthFloor(tagged.body, draft.standard?.length), revision: (job.draft?.revision || 0) + 1 };
-    job.diagnostics = diagnostics;
+    const images = (draft.images || []).map(image => ({ ...safeImage(image, job.draft?.images.find(previous => previous.id === image.id)), afterParagraph: settleImagePosition(tagged.body, draft.headings || [], image.afterParagraph + tagged.paragraphShift) }));
+    const body = redactSensitiveText(tagged.body);
+    job.draft = { title: redactSensitiveText(projectTitle(draft.title, job.projectName || projectNameForSources(job.sources))), tags: tags.map(redactSensitiveText), body, claims: (draft.claims || []).map(claim => ({ ...claim, text: redactSensitiveText(claim.text) })), images, headings: (draft.headings || []).map(redactSensitiveText), imagePlanApproved: job.draft?.imagePlanApproved || false, evaluation: draft.evaluation || null, standard: draft.standard || null, lengthCheck: checkLengthFloor(body, draft.standard?.length), revision: (job.draft?.revision || 0) + 1 };
+    job.diagnostics = diagnostics.map(item => ({ ...item, message: redactSensitiveText(item.message) }));
     job.approval = null;
     job.review = null;
     job.status = 'draft';
@@ -230,6 +242,7 @@ export function setDraft(state, id, draft, diagnostics = [], { channel = null } 
 export function approveDraft(state, id, { conflictAcknowledged = false } = {}) {
   return change(state, id, ['draft'], job => {
     if (!job.draft) throw new Error('Missing draft');
+    assertSafePublication(job);
     if (!hasDraftStandard(job.draft)) throw new Error('Draft standard record is missing; regenerate with Assets Manager standard before review');
     const imageIds = new Set();
     const paragraphCount = job.draft.body.replace(/\r\n/g, '\n').split('\n').filter(line => line.trim()).length;
@@ -247,7 +260,7 @@ export function reviewDraft(state, id, decision, note) {
   if (!['rejected', 'improvement_requested'].includes(decision) || !nonempty(note, 2000)) throw new Error('A review reason is required');
   return change(state, id, ['draft', 'approved'], job => {
     if (!hasDraftStandard(job.draft)) throw new Error('Draft standard record is missing; regenerate with Assets Manager standard before review');
-    job.review = { decision, note: note.trim(), at: new Date().toISOString(), draftRevision: job.draft.revision };
+    job.review = { decision, note: redactSensitiveText(note.trim()), at: new Date().toISOString(), draftRevision: job.draft.revision };
     job.approval = null;
     job.status = 'draft';
   });
@@ -371,6 +384,7 @@ export function acceptImageCheck(state, id, imageId) {
 
 export function scheduleJob(state, id, at, now = new Date()) {
   return change(state, id, ['approved'], job => {
+    assertSafePublication(job);
     if (!hasDraftStandard(job.draft)) throw new Error('Draft standard record is missing; regenerate before scheduling');
     if (!iso(at) || Date.parse(at) <= now.getTime() + 10 * 60_000) throw new Error('Schedule must be at least ten minutes in the future');
     if (Date.parse(at) % (10 * 60_000) !== 0) throw new Error('Schedule must use ten-minute increments');
@@ -408,6 +422,7 @@ export function publishDraftReservation(state, id, at, { conflictAcknowledged = 
   const social = isSocialChannel(channel);
   if (social) at = new Date(Math.ceil(now.getTime() / 60_000) * 60_000).toISOString();
   return change(state, id, ['draft'], job => {
+    assertSafePublication(job);
     if (!social && (!iso(at) || Date.parse(at) <= now.getTime() + 10 * 60_000)) throw new Error('Schedule must be at least ten minutes in the future');
     if (!social && Date.parse(at) % (10 * 60_000) !== 0) throw new Error('Schedule must use ten-minute increments');
     if (!job.draft) throw new Error('Missing draft');
@@ -440,6 +455,7 @@ export function publishDraftReservation(state, id, at, { conflictAcknowledged = 
 
 export function rescheduleExpired(state, id, at, { factsAndLinksReviewed = false } = {}, now = new Date()) {
   return change(state, id, ['expired'], job => {
+    assertSafePublication(job);
     if (!factsAndLinksReviewed) throw new Error('Facts and links need a new review');
     if (!iso(at) || Date.parse(at) <= now.getTime() + 10 * 60_000) throw new Error('Schedule must be at least ten minutes in the future');
     job.approval = { at: now.toISOString(), draftRevision: job.draft.revision, factsAndLinksReviewed: true, conflictAcknowledged: job.approval.conflictAcknowledged, ...(job.approval.standardUnverifiedAcknowledged ? { standardUnverifiedAcknowledged: true } : {}) };
@@ -487,12 +503,14 @@ export function approveEditorChanges(state, id, { factsAndLinksReviewed = false 
   return change(state, id, ['review_required'], job => {
     if (!factsAndLinksReviewed) throw new Error('Changed editor content needs a new facts and links review');
     job.draft = { ...job.draft, title: job.editor.title, body: job.editor.body, revision: job.draft.revision + 1 };
+    assertSafePublication(job);
     job.approval = { ...job.approval, at: new Date().toISOString(), draftRevision: job.draft.revision, factsAndLinksReviewed: true };
     job.status = 'ready_to_register';
   });
 }
 export function beginScheduleSubmission(state, id, now = new Date()) {
   return change(state, id, ['ready_to_register'], job => {
+    assertSafePublication(job);
     if (now.getTime() >= Date.parse(job.schedule.at) || job.approval.draftRevision !== job.draft.revision) throw new Error('Approved reservation is stale');
     job.submission = { startedAt: new Date().toISOString(), outcome: 'unknown' };
     job.status = 'submitting';
@@ -500,7 +518,7 @@ export function beginScheduleSubmission(state, id, now = new Date()) {
 }
 export function markScheduleUnknown(state, id, reason) {
   return change(state, id, ['submitting'], job => {
-    job.submission = { ...job.submission, outcome: 'unknown', reason: String(reason).slice(0, 500) };
+    job.submission = { ...job.submission, outcome: 'unknown', reason: redactSensitiveText(String(reason).slice(0, 500)) };
     job.status = 'unknown';
   });
 }
@@ -538,7 +556,7 @@ export function recordAutomationError(state, id, { step, stage = null, message }
   const next = structuredClone(state);
   const job = next.jobs.find(item => item.id === id);
   if (!job) throw new Error('Unknown job');
-  job.automationError = { step: String(step).slice(0, 80), stage: stage ? String(stage).slice(0, 80) : null, message: String(message || 'Unknown error').slice(0, 500), status: job.status, at: now.toISOString() };
+  job.automationError = { step: String(step).slice(0, 80), stage: stage ? String(stage).slice(0, 80) : null, message: redactSensitiveText(String(message || 'Unknown error').slice(0, 500)), status: job.status, at: now.toISOString() };
   job.updatedAt = now.toISOString();
   next.revision++;
   return validateState(next);
@@ -551,7 +569,7 @@ export function recordPublication(state, id, { postUrl, finalTitle, finalBody, s
     if (!nonempty(postUrl, 2048) || !/^https:\/\//i.test(postUrl)) throw new Error('Verified post URL required');
     if (finalBody && finalBody !== (job.editor?.body || job.draft.body) && !changedClaimsReviewed) throw new Error('Changed editor claims need review');
     if (postUrl === job.editor?.editorUrl) throw new Error('Editor URL is not a published post URL');
-    job.publication = { postUrl, finalTitle: finalTitle || job.editor?.title || job.draft.title, finalBody: finalBody || job.editor?.body || job.draft.body, source: job.status === 'cancelled' ? 'manual' : source, finalTextSource, at: new Date().toISOString() };
+    job.publication = { postUrl, finalTitle: redactSensitiveText(finalTitle || job.editor?.title || job.draft.title), finalBody: redactSensitiveText(finalBody || job.editor?.body || job.draft.body), source: job.status === 'cancelled' ? 'manual' : source, finalTextSource, at: new Date().toISOString() };
     job.status = 'published';
   });
 }

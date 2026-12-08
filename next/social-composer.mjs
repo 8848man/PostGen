@@ -4,6 +4,7 @@
 // real accounts: when an expected element is missing the step stops with its name instead of guessing.
 import fs from 'node:fs';
 import { socialPostText } from '../skill/postgen/scripts/channel-rules.mjs';
+import { validatedImageUploadPath } from './images.mjs';
 
 const TIMEOUT = 15_000;
 
@@ -50,7 +51,7 @@ const imagePaths = job => job.draft.images.slice().sort((a, b) => a.afterParagra
 async function chooseFiles(page, trigger, paths) {
   const chooser = page.waitForEvent('filechooser', { timeout: TIMEOUT });
   await trigger.click();
-  await (await chooser).setFiles(paths);
+  await (await chooser).setFiles(await Promise.all(paths.map(validatedImageUploadPath)));
 }
 
 async function waitForCount(locator, expected, label) {
@@ -69,7 +70,7 @@ const composers = {
     const accountVerified = visible ? visible.toLowerCase().includes(`@${job.accountHandle.toLowerCase()}`) : null;
     if (accountVerified === false) fail(`X is signed in to a different account than @${job.accountHandle}`);
     if (paths.length) {
-      await page.locator('input[data-testid="fileInput"]').first().setInputFiles(paths);
+      await page.locator('input[data-testid="fileInput"]').first().setInputFiles(await Promise.all(paths.map(validatedImageUploadPath)));
       await waitForCount(page.locator('[data-testid="attachments"] img, [data-testid="attachments"] [data-testid="tweetPhoto"]'), paths.length, 'X images');
     }
     await typeText(page, editor, text);

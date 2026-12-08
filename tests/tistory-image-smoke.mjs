@@ -1,11 +1,13 @@
 import { chromium } from 'playwright-core';
 import path from 'node:path';
 import { uploadTistoryImages } from '../next/browser-adapter.mjs';
+import { managedSmokeImage } from './managed-image.mjs';
 
 const browser = await chromium.launch({ channel: 'msedge', headless: true });
+const managed = managedSmokeImage(path.resolve('tests/fixtures/postgen-editor-test.png'));
 try {
   const page = await browser.newPage();
-  const imagePath = path.resolve('tests/fixtures/postgen-editor-test.png');
+  const imagePath = managed.file;
   await page.setContent(`<button id="mceu_0-open" onclick="document.querySelector('#attach-image').hidden=false">첨부</button><button id="attach-image" hidden onclick="document.querySelector('#file').click()">사진</button><input id="file" type="file" hidden><iframe id="editor-tistory_ifr"></iframe>`);
   await page.locator('#editor-tistory_ifr').evaluate(frame => {
     frame.srcdoc = '<body><div id="tinymce" contenteditable="true"><p>첫 문단</p><p>둘째 문단</p></div></body>';
@@ -28,4 +30,4 @@ try {
   const position = await page.frameLocator('#editor-tistory_ifr').locator('#tinymce').evaluate(root => [...root.children].map(child => child.tagName === 'P' && child.textContent.trim() ? 'TEXT' : child.tagName));
   if (!(position.indexOf('TEXT') < position.indexOf('IMG') && position.indexOf('IMG') < position.lastIndexOf('TEXT'))) throw new Error(`Image position differs: ${position}`);
   process.stdout.write('Tistory image upload and paragraph position dry run passed\n');
-} finally { await browser.close(); }
+} finally { await browser.close(); managed.close(); }

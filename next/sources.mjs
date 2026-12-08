@@ -5,15 +5,20 @@ import dns from 'node:dns/promises';
 import net from 'node:net';
 import https from 'node:https';
 import { read } from '../skill/postgen/scripts/collect.mjs';
+import { redactSensitiveText } from './redact.mjs';
 
 const MAX_SOURCE_BYTES = 2_000_000;
 const MAX_TEXT_CHARS = 120_000;
-const privateIp = ip => {
+export const privateIp = ip => {
   if (net.isIP(ip) === 4) {
     const [a, b] = ip.split('.').map(Number);
-    return a === 0 || a === 10 || a === 127 || a >= 224 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+    return a === 0 || a === 10 || a === 127 || a >= 224 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && (b === 0 || b === 168)) || (a === 198 && (b === 18 || b === 19)) || (a === 192 && b === 88) || (a === 198 && b === 51) || (a === 203 && b === 0);
   }
-  return ip === '::1' || ip === '::' || ip.startsWith('fc') || ip.startsWith('fd') || ip.startsWith('fe80') || ip.startsWith('::ffff:127.');
+  if (net.isIP(ip) !== 6) return true;
+  const normalized = new URL(`http://[${ip}]/`).hostname.slice(1, -1).toLowerCase();
+  if (normalized.startsWith('::ffff:')) return true;
+  const first = Number.parseInt(normalized.split(':')[0] || '0', 16);
+  return normalized === '::' || normalized === '::1' || first < 0x2000 || first >= 0x4000 || normalized.startsWith('2001:db8:') || normalized === '2001:db8::' || normalized.startsWith('2001:0:') || normalized.startsWith('2002:');
 };
 function plainHtml(html) {
   return html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ').replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ')
@@ -24,7 +29,8 @@ function plainHtml(html) {
 function snapshot(type, ref, text) {
   if (typeof text !== 'string' || !text.trim()) throw new Error('Empty selected source');
   if (text.length > MAX_TEXT_CHARS) throw new Error('Selected source too large');
-  return { id: crypto.randomUUID(), type, ref, text, capturedAt: new Date().toISOString(), sha256: crypto.createHash('sha256').update(text).digest('hex') };
+  text = redactSensitiveText(text);
+  return { id: crypto.randomUUID(), type, ref: redactSensitiveText(ref), text, capturedAt: new Date().toISOString(), sha256: crypto.createHash('sha256').update(text).digest('hex') };
 }
 async function publicUrl(input) {
   const url = new URL(input);

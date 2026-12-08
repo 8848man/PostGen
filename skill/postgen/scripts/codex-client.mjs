@@ -1,6 +1,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 
 export function resolveCodexBinary({ env = process.env, platform = process.platform, arch = process.arch, exists = fs.existsSync } = {}) {
   if (env.POSTGEN_CODEX_BIN) return env.POSTGEN_CODEX_BIN;
@@ -41,15 +42,28 @@ export async function codexJson(prompt, schemaPath, options = {}) {
   return (await codexRun(prompt, schemaPath, options)).result;
 }
 
-// 결과와 함께 exec --json의 turn.completed 사용량(토큰)을 돌려준다. 구독 한도 정보는 이 출력에 없다.
-export async function codexRun(prompt, schemaPath, options = {}) {
-  const binary = resolveCodexBinary();
-  const args = ['exec', '--ignore-user-config', '--ephemeral', '--sandbox', 'read-only', '--skip-git-repo-check', '--json', '--output-schema', path.resolve(schemaPath)];
+export function codexTextArgs(schemaPath, options = {}) {
+  // Text generation has all evidence in the prompt. Remove the shell tool so untrusted
+  // source text cannot induce a local file read during this Codex run.
+  const args = ['exec', '--ignore-user-config', '--ephemeral', '--sandbox', 'read-only',
+    '--config', 'features.shell_tool=false', '--config', 'features.multi_agent=false',
+    '--config', 'include_apply_patch_tool=false', '--config', 'features.view_image_tool=false',
+    '--config', 'web_search="disabled"',
+    '--skip-git-repo-check', '--json', '--output-schema', path.resolve(schemaPath)];
   if (options.model) args.push('-m', options.model);
   for (const imagePath of options.imagePaths || (options.imagePath ? [options.imagePath] : [])) args.push('--image', path.resolve(imagePath));
   args.push('-');
-  const output = await new Promise((resolve, reject) => {
-    const child = spawn(binary, args, { cwd: options.cwd || process.cwd(), shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+  return args;
+}
+
+// 결과와 함께 exec --json의 turn.completed 사용량(토큰)을 돌려준다. 구독 한도 정보는 이 출력에 없다.
+export async function codexRun(prompt, schemaPath, options = {}) {
+  const binary = resolveCodexBinary();
+  const args = codexTextArgs(schemaPath, options);
+  const isolatedCwd = options.cwd ? null : fs.mkdtempSync(path.join(os.tmpdir(), 'postgen-codex-'));
+  let output;
+  try { output = await new Promise((resolve, reject) => {
+    const child = spawn(binary, args, { cwd: options.cwd || isolatedCwd, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
     let stdout = '', stderr = '';
     const timeout = setTimeout(() => child.kill(), options.timeoutMs || 120000);
     child.stdout.on('data', chunk => { stdout += chunk; if (stdout.length > 3_000_000) child.kill(); });
@@ -57,7 +71,8 @@ export async function codexRun(prompt, schemaPath, options = {}) {
     child.on('error', err => { clearTimeout(timeout); reject(err); });
     child.on('close', code => { clearTimeout(timeout); if (code !== 0) reject(new Error(`Codex failed (${code}): ${stderr.slice(-1200)}`)); else resolve(stdout); });
     child.stdin.end(prompt);
-  });
+  }); }
+  finally { if (isolatedCwd) fs.rmSync(isolatedCwd, { recursive: true, force: true }); }
   const events = output.split(/\r?\n/).filter(Boolean).map(line => { try { return JSON.parse(line); } catch { return null; } }).filter(Boolean);
   const messages = events.filter(x => x.type === 'item.completed' && x.item?.type === 'agent_message');
   const final = messages.at(-1)?.item?.text;

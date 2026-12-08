@@ -7,6 +7,7 @@ import { generateDraft, generatePlan } from './generate.mjs';
 import { projectNameForSources } from './post-metadata.mjs';
 import { assetsStandardConfig, loadAssetsStandard, standardRecord, standardTask } from './assets-standard.mjs';
 import { checkLengthFloor, lengthFloorMessage } from '../skill/postgen/scripts/length-rule.mjs';
+import { redactSensitiveText } from './redact.mjs';
 
 function mutateState(fn) {
   const current = loadState();
@@ -20,6 +21,7 @@ export async function generateJobDraft(jobId, { provider, model } = {}, deps = {
   const current = loadState(); let job = current.jobs.find(item => item.id === jobId);
   if (!job || !['selected','draft'].includes(job.status)) throw new Error('Job is not ready for generation');
   if (job.sources.some(source => source.expired)) throw new Error('Source copy expired; restore it or create a new job');
+  const modelSources = job.sources.map(source => ({ ...source, text: redactSensitiveText(source.text) }));
   const registry = loadRegistry(), account = registry.accounts.find(item => item.id === job.accountId);
   if (!account) throw new Error('Account no longer exists');
   const sample = resolveAccount(registry, account.channel, account.handle).sample;
@@ -30,7 +32,7 @@ export async function generateJobDraft(jobId, { provider, model } = {}, deps = {
   const shared = current.jobs.filter(item => item.campaignId === job.campaignId).length > 1;
   if (shared && !job.plan) {
     let planned;
-    try { planned = await writePlan(job.sources, modelOptions); }
+    try { planned = await writePlan(modelSources, modelOptions); }
     catch (error) { mutateState(latest => recordModelUsage(latest, job.id, 'shared-plan', error.usage, { campaign: true })); throw error; }
     usageEntries.push({ step: 'shared-plan', usage: planned.usage });
     mutateState(latest => recordModelUsage(latest, job.id, 'shared-plan', planned.usage, { campaign: true }));
@@ -39,7 +41,7 @@ export async function generateJobDraft(jobId, { provider, model } = {}, deps = {
   // The task is the shared plan's angle, so the library can also pick related past outputs as examples.
   const standard = await readStandard({ channel: account.channel, task: standardTask(account.channel, job.plan?.angle || job.audience) }, config);
   const revisionRequest = job.review && job.draft ? { decision: job.review.decision, note: job.review.note, previousTitle: job.draft.title, previousBody: job.draft.body.slice(0, 12_000), previousBodyTruncated: job.draft.body.length > 12_000 } : null;
-  const generationInput = { sources: job.sources, account, sample, audience: job.audience, goal: job.goal, plan: job.plan, standard, revisionRequest, projectName: job.projectName || projectNameForSources(job.sources) };
+  const generationInput = { sources: modelSources, account, sample, audience: job.audience, goal: job.goal, plan: job.plan, standard, revisionRequest, projectName: job.projectName || projectNameForSources(job.sources) };
   const step = shared ? 'draft' : 'plan-and-draft';
   let output;
   try { output = await writeDraft(generationInput, modelOptions); }

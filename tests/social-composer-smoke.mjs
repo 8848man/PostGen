@@ -5,8 +5,10 @@ import path from 'node:path';
 import { chromium } from 'playwright-core';
 import { fillSocialComposer } from '../next/social-composer.mjs';
 import { socialPostText } from '../skill/postgen/scripts/channel-rules.mjs';
+import { managedSmokeImage } from './managed-image.mjs';
 
-const image = path.resolve('tests/fixtures/postgen-editor-test.png');
+const managed = managedSmokeImage(path.resolve('tests/fixtures/postgen-editor-test.png'));
+const image = managed.file;
 const draft = (overrides = {}) => ({ title: '[PostGen] 내부 제목', body: '첫 문단입니다.\n\n둘째 문단입니다.', tags: ['AI 협업', 'PostGen'], images: [{ id: 'img-1', afterParagraph: 1, generatedPath: image }], ...overrides });
 const job = (channel, overrides) => ({ id: 'job', channel, accountHandle: 'me', draft: draft(overrides) });
 
@@ -74,4 +76,4 @@ try {
   await assert.rejects(fillSocialComposer(empty, job('reddit')), /text only/);
   await assert.rejects(fillSocialComposer(empty, job('instagram', { images: [] })), /at least one image/);
   console.log('Social composer smoke passed: X, LinkedIn, Instagram and Reddit filled and read back, post buttons untouched');
-} finally { await browser.close(); }
+} finally { await browser.close(); managed.close(); }

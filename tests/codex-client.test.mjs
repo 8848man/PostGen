@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { resolveCodexBinary } from '../skill/postgen/scripts/codex-client.mjs';
+import { resolveCodexBinary, codexTextArgs } from '../skill/postgen/scripts/codex-client.mjs';
 
 test('Windows Codex resolves the native npm binary without a shell wrapper', () => {
   const root = path.resolve('C:/npm-prefix');
@@ -11,4 +11,11 @@ test('Windows Codex resolves the native npm binary without a shell wrapper', () 
 
 test('explicit Codex executable path keeps precedence', () => {
   assert.equal(resolveCodexBinary({ env: { POSTGEN_CODEX_BIN: 'C:/tools/codex.exe' }, platform: 'win32' }), 'C:/tools/codex.exe');
+});
+
+test('Codex text generation disables local tools and starts with prompt-only input', () => {
+  const args = codexTextArgs('next/draft.schema.json');
+  for (const flag of ['features.shell_tool=false', 'features.multi_agent=false', 'include_apply_patch_tool=false', 'features.view_image_tool=false', 'web_search="disabled"']) assert.ok(args.includes(flag), flag);
+  assert.equal(args.at(-1), '-');
+  assert.ok(args.includes('--ignore-user-config'));
 });
