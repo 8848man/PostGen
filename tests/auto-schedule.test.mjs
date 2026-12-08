@@ -29,6 +29,14 @@ test('existing reservations stay fixed and block close slots', () => {
   assert.equal(occupied.schedule.at, new Date(2026, 10, 29, 14, 20).toISOString());
 });
 
+test('unknown reservations continue to occupy their planned slot', () => {
+  const occupied = { ...draft('uncertain'), status: 'unknown', schedule: { at: new Date(2026, 10, 29, 14, 20).toISOString() } };
+  const result = planAutoSchedule(state([occupied, draft('new')]), registry, settings, ['new'], now);
+  assert.notEqual(result.assignments[0].at, occupied.schedule.at);
+  assert.notEqual(new Date(result.assignments[0].at).toDateString(), now.toDateString());
+  assert.equal(result.assignments[0].backlog, 2);
+});
+
 test('same campaign channels separate slots and Tistory requires a verified first reservation', () => {
   const jobs = [draft('n', 'naver-1', 'campaign'), draft('t', 'tistory-1', 'campaign')];
   let result = plan(jobs);

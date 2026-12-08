@@ -47,6 +47,7 @@ async function inputJson(req) {
 function mutateState(fn, options) {
   const current = loadState();
   const next = fn(current);
+  next.revision = current.revision + 1;
   saveState(next, current.revision, undefined, options);
   return next;
 }
@@ -56,8 +57,8 @@ function mutateRegistry(fn) {
   saveRegistry(next, current.revision);
   return next;
 }
-function statusState() {
-  const current = loadState(), due = refreshDue(current);
+function statusState(recoverInterrupted = false) {
+  const current = loadState(), due = refreshDue(current, new Date(), { recoverInterrupted });
   const pruned = archiveStaleCampaigns(pruneOldSources(due, loadSettings().retentionMonths));
   if (pruned.revision !== current.revision) { pruned.revision = current.revision + 1; saveState(pruned, current.revision); }
   return pruned;
@@ -449,7 +450,7 @@ const server = http.createServer(async (req, res) => {
 server.listen(0, '127.0.0.1', () => {
   origin = `http://127.0.0.1:${server.address().port}`;
   process.stdout.write(`${origin}/#token=${token}\n`);
-  statusState();
+  statusState(true);
   setInterval(() => { try { statusState(); } catch (error) { process.stderr.write(`Retention cleanup failed: ${error.message}\n`); } }, 86_400_000).unref();
   if (process.platform === 'win32') setInterval(() => {
     try {

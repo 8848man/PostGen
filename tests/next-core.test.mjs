@@ -164,6 +164,7 @@ test('seven-day missed preparation expires', () => {
   state = refreshDue(state, new Date('2026-11-13T00:00:00Z'));
   assert.equal(state.jobs[0].status, 'expired');
   assert.throws(() => rescheduleExpired(state, id, '2026-11-16T00:00:00Z', {}, new Date('2026-11-15T00:00:00Z')), /new review/);
+  assert.throws(() => rescheduleExpired(state, id, '2026-11-16T00:05:00Z', { factsAndLinksReviewed: true }, new Date('2026-11-15T00:00:00Z')), /ten-minute increments/);
   state = rescheduleExpired(state, id, '2026-11-16T00:00:00Z', { factsAndLinksReviewed: true }, new Date('2026-11-15T00:00:00Z'));
   assert.equal(state.jobs[0].status, 'awaiting_registration');
 });
@@ -212,6 +213,22 @@ test('an uncertain platform submission cannot be silently retried', () => {
   assert.equal(state.jobs[0].status, 'registered');
   assert.equal(state.jobs[0].registration.recheckedAfterUnknown, true);
   assert.throws(() => confirmUnknownSchedule(state, id, { accountHandle: 'a', publishAt: '2026-11-08T00:00:00Z', reservationUrl: 'x', evidence: 'list', verified: true }), /Cannot change registered job/);
+});
+
+test('old submitting state becomes unknown without a retry', () => {
+  let state = createJob(emptyState(), { accountId: 'a', audience: 'reader', goal: 'inform', sources: [source] });
+  const id = state.jobs[0].id;
+  state = approveDraft(setDraft(state, id, { title: 'title', body: 'body', claims: [], images: [] }), id);
+  state = scheduleJob(state, id, '2026-11-08T00:00:00Z', new Date('2026-11-06T00:00:00Z'));
+  state = startPreparation(state, id, new Date('2026-11-06T00:00:00Z'));
+  state = reviewPreparation(state, id, { editorUrl: 'https://example.com/edit', visibleAccount: 'a', title: 'title', body: 'body' });
+  state = beginScheduleSubmission(state, id, new Date('2026-11-06T00:00:00Z'));
+  const fresh = refreshDue(state, new Date('2026-11-06T00:29:00Z'));
+  assert.equal(fresh.jobs[0].status, 'submitting');
+  const recovered = refreshDue(fresh, new Date('2026-11-06T00:30:00Z'));
+  assert.equal(recovered.jobs[0].status, 'unknown');
+  assert.equal(recovered.jobs[0].submission.reason, 'interrupted');
+  assert.throws(() => beginScheduleSubmission(recovered, id), /Cannot change unknown job/);
 });
 
 test('cancelled publication can be recorded manually or retried with fresh approval', () => {
