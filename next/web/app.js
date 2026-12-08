@@ -7,6 +7,7 @@ let selectedJobId = hashParams.get('job');
 const scheduleInputs = new Map();
 const conflictChecks = new Set();
 const checkedChannels = new Set();
+const LAST_BATCH_PUBLISH_TIME = 'postgen:last-batch-publish-time';
 const ARCHIVE_AFTER_DAYS = 14;
 const VISIBLE_SOURCES = 5;
 let averageImageMs = 90_000;
@@ -64,6 +65,19 @@ function initialPublishTime(job) {
   value.setHours(hour, minute, 0, 0);
   return localDateTime(value);
 }
+function rememberedBatchPublishTime(fallback) {
+  let saved;
+  try { saved = localStorage.getItem(LAST_BATCH_PUBLISH_TIME); } catch { return fallback; }
+  if (!saved || !/^\d{4}-\d{2}-\d{2}T(?:0[7-9]|1\d|2[0-3]):[0-5]\d$/.test(saved)) return fallback;
+  const value = new Date(saved);
+  if (!Number.isFinite(value.getTime()) || localDateTime(value) !== saved || value.getMinutes() % 10 !== 0) return fallback;
+  if (value.getTime() <= Date.now() + 10 * 60_000) {
+    const tomorrow = new Date(Date.now() + 24 * 60 * 60_000);
+    tomorrow.setHours(value.getHours(), value.getMinutes(), 0, 0);
+    return localDateTime(tomorrow);
+  }
+  return saved;
+}
 function publishTimeDialog(ready, skipped) {
   return new Promise(resolve => {
     const dialog = document.createElement('dialog'); dialog.className = 'publish-time-dialog'; dialog.setAttribute('aria-label', '발행 시각 선택');
@@ -72,7 +86,7 @@ function publishTimeDialog(ready, skipped) {
     const timed = ready.filter(job => !isSocialJob(job));
     const batchLabel = document.createElement('label'); batchLabel.className = 'publish-time-batch';
     const batch = document.createElement('input'); batch.type = 'checkbox'; batchLabel.append(batch, ' 일괄 발행');
-    const batchTime = document.createElement('input'); batchTime.type = 'datetime-local'; batchTime.step = '600'; batchTime.value = timed.length ? initialPublishTime(timed[0]) : defaultPublishTime(); batchTime.setAttribute('aria-label', '일괄 발행 시각'); batchTime.disabled = true;
+    const batchTime = document.createElement('input'); batchTime.type = 'datetime-local'; batchTime.step = '600'; batchTime.value = rememberedBatchPublishTime(timed.length ? initialPublishTime(timed[0]) : defaultPublishTime()); batchTime.setAttribute('aria-label', '일괄 발행 시각'); batchTime.disabled = true;
     if (timed.length) form.append(batchLabel, batchTime);
     const autoLabel = document.createElement('label'); autoLabel.className = 'publish-time-batch';
     const auto = document.createElement('input'); auto.type = 'checkbox'; auto.setAttribute('aria-label', '자동 배정'); autoLabel.append(auto, ' 자동 배정');
@@ -120,7 +134,7 @@ function publishTimeDialog(ready, skipped) {
           if (!autoPlan || fresh.stateRevision !== autoPlan.stateRevision || fresh.settingsRevision !== autoPlan.settingsRevision || JSON.stringify(fresh.assignments) !== JSON.stringify(autoPlan.assignments)) { autoPlan = fresh; for (const entry of fresh.assignments) fields.get(entry.jobId).value = localDateTime(new Date(entry.at)); error.textContent = '배정 결과가 바뀌었습니다. 다시 확인한 뒤 발행하세요.'; return; }
         } catch (failure) { error.textContent = failure.message; return; }
       }
-      dialog.close('publish'); resolve({ times, autoPlan: auto.checked ? autoPlan : null, overrides });
+      dialog.close('publish'); resolve({ times, autoPlan: auto.checked ? autoPlan : null, overrides, batchTime: batch.checked ? batchTime.value : null });
     };
     dialog.addEventListener('close', () => { dialog.remove(); if (dialog.returnValue !== 'publish') resolve(null); }, { once: true });
     dialog.append(form); document.body.append(dialog); dialog.showModal();
@@ -138,7 +152,8 @@ async function publishChecked(jobs) {
   if (!ready.length) throw new Error(`발행할 수 있는 채널이 없습니다.\n${skipped.join('\n')}`);
   const selection = await publishTimeDialog(ready, skipped);
   if (!selection) return;
-  const { times, autoPlan, overrides } = selection;
+  const { times, autoPlan, overrides, batchTime } = selection;
+  if (batchTime) { try { localStorage.setItem(LAST_BATCH_PUBLISH_TIME, batchTime); } catch { /* Continue publishing when browser storage is unavailable. */ } }
   if (autoPlan?.assignments.length) await api('/api/auto-schedule/commit', { jobIds: ready.filter(job => !isSocialJob(job)).map(job => job.id), assignments: autoPlan.assignments, overrides, stateRevision: autoPlan.stateRevision, settingsRevision: autoPlan.settingsRevision });
   const autoIds = new Set(autoPlan?.assignments.map(entry => entry.jobId) || []);
   for (const job of ready.filter(item => !isSocialJob(item))) {

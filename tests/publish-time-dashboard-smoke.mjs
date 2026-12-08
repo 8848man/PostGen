@@ -47,7 +47,8 @@ try {
   const bulk = dialog.getByRole('textbox', { name: '일괄 발행 시각' });
   const tomorrow = new Date(Date.now() + 24 * 60 * 60_000); tomorrow.setHours(16, 30, 0, 0);
   const pad = value => String(value).padStart(2, '0');
-  await bulk.fill(`${tomorrow.getFullYear()}-${pad(tomorrow.getMonth() + 1)}-${pad(tomorrow.getDate())}T16:30`);
+  const chosenBatchTime = `${tomorrow.getFullYear()}-${pad(tomorrow.getMonth() + 1)}-${pad(tomorrow.getDate())}T16:30`;
+  await bulk.fill(chosenBatchTime);
   await dialog.getByRole('button', { name: '발행 시작' }).click();
   await page.waitForFunction(() => document.querySelector('#message')?.textContent?.includes('일부 채널 발행에 실패'));
   const saved = JSON.parse(fs.readFileSync(path.join(dir, 'next', 'jobs.json'), 'utf8'));
@@ -57,6 +58,18 @@ try {
   await page.locator('.channel-publish-time').first().waitFor();
   assert.equal(await page.locator('.channel-publish-time').count(), 2);
   assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'next', 'settings.json'), 'utf8')).publishTimes.naver, '14:20');
+  assert.equal(await page.evaluate(() => localStorage.getItem('postgen:last-batch-publish-time')), chosenBatchTime);
+  await page.locator('.channel-bulk label input').check();
+  await page.locator('.channel-bulk button').last().click();
+  const rememberedDialog = page.locator('dialog.publish-time-dialog');
+  assert.equal(await rememberedDialog.locator('input[aria-label="일괄 발행 시각"]').inputValue(), chosenBatchTime);
+  assert.equal((await rememberedDialog.locator('input[aria-label$="발행 시각"]').nth(1).inputValue()).slice(-5), '16:30');
+  await rememberedDialog.locator('button[type="button"]').last().click();
+  await page.evaluate(() => localStorage.setItem('postgen:last-batch-publish-time', '2020-01-01T16:30'));
+  await page.locator('.channel-bulk button').last().click();
+  const rolledDialog = page.locator('dialog.publish-time-dialog');
+  assert.equal(await rolledDialog.locator('input[aria-label="일괄 발행 시각"]').inputValue(), chosenBatchTime);
+  await rolledDialog.locator('button[type="button"]').last().click();
   await page.locator('#channel-settings-open').click();
   await page.getByRole('switch', { name: '발행 시각 자동 배정 (기본 꺼짐)' }).check();
   await page.locator('#channel-settings-form button[type="submit"]').click();
