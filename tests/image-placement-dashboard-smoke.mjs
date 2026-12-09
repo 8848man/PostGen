@@ -39,6 +39,7 @@ try {
   browser = await chromium.launch({ channel: 'msedge', headless: true });
   const page = await browser.newPage();
   await page.goto(launch);
+  await page.getByRole('button', { name: '초안 검토', exact: true }).click();
   await page.locator('.image-review-item img.image-preview').waitFor();
   assert.equal(new URLSearchParams(new URL(page.url()).hash.slice(1)).get('job'), jobId);
   await page.reload();

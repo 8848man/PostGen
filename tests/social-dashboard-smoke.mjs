@@ -42,6 +42,7 @@ try {
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ sessionId: 'session', editor: job.editor, state: current }) });
   });
   await page.goto(launch);
+  await page.getByRole('button', { name: '초안 검토', exact: true }).click();
   await page.getByRole('button', { name: '작성 창 채우기' }).waitFor();
   assert.equal(await page.getByLabel('공개 시각').count(), 0, 'social channels have no reservation time');
   await page.getByRole('button', { name: '작성 창 채우기' }).click();

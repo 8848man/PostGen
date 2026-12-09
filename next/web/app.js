@@ -4,6 +4,50 @@ const message = document.querySelector('#message');
 let cache;
 let selectedCampaignId = null;
 let selectedJobId = hashParams.get('job');
+const PAGE_NAMES = { inbox: '작업함', source: '새 원본', detail: '원본 상세', review: '초안 검토', schedule: '발행 시각·예약', settings: '설정' };
+let currentPage = PAGE_NAMES[hashParams.get('page')] ? hashParams.get('page') : 'inbox';
+function showPage(page) {
+  currentPage = PAGE_NAMES[page] ? page : 'inbox';
+  for (const section of document.querySelectorAll('[data-page]')) section.hidden = section.dataset.page !== currentPage;
+  for (const tab of document.querySelectorAll('.page-tab')) { const active = tab.dataset.target === currentPage; tab.classList.toggle('active', active); if (active) tab.setAttribute('aria-current', 'page'); else tab.removeAttribute('aria-current'); }
+  document.querySelector('#page-heading').textContent = PAGE_NAMES[currentPage];
+  message.textContent = '';
+  rememberSelection();
+  window.scrollTo(0, 0);
+}
+function setupPages() {
+  const steps = document.querySelector('.steps');
+  const nav = document.createElement('nav'); nav.className = 'page-nav'; nav.setAttribute('aria-label', '작업 페이지');
+  for (const [key, label] of Object.entries(PAGE_NAMES)) { const tab = document.createElement('button'); tab.type = 'button'; tab.className = 'page-tab'; tab.dataset.target = key; tab.textContent = label; tab.onclick = () => showPage(key); nav.append(tab); }
+  steps.replaceWith(nav);
+  const heading = document.createElement('h2'); heading.id = 'page-heading'; heading.className = 'page-heading'; nav.after(heading);
+  const workspace = document.querySelector('.review-workspace');
+  const columns = [...workspace.children];
+  const management = document.querySelector('.management');
+  const jobSection = document.querySelector('#job').closest('section');
+  const pages = new Map();
+  for (const key of Object.keys(PAGE_NAMES)) { const section = document.createElement('section'); section.dataset.page = key; section.className = 'page-content'; pages.set(key, section); nav.parentNode.insertBefore(section, heading.nextSibling); }
+  pages.get('inbox').append(columns[0]);
+  pages.get('detail').append(document.querySelector('#sources'));
+  pages.get('detail').append(columns[1]);
+  pages.get('review').append(columns[2]);
+  pages.get('source').append(jobSection);
+  const jobForm = document.querySelector('#job');
+  const optional = document.createElement('details'); optional.className = 'source-options';
+  const optionalTitle = document.createElement('summary'); optionalTitle.textContent = '모델·연결 옵션'; optional.append(optionalTitle);
+  for (const name of ['model', 'imageProvider', 'connectorId', 'sourceToolName', 'sourceToolArgs']) optional.append(jobForm.elements[name].closest('label'));
+  jobForm.querySelector('button:last-child').before(optional);
+  const scheduleIntro = document.createElement('p'); scheduleIntro.textContent = '예약 진행 상태와 공개 시각을 확인하세요. 시각 변경과 발행은 초안 검토에서 진행합니다.';
+  const scheduleList = document.createElement('div'); scheduleList.id = 'schedule-list'; scheduleList.className = 'pick-list'; pages.get('schedule').append(scheduleIntro, scheduleList);
+  management.open = true; pages.get('settings').append(document.querySelector('#recommended-setup-open'), document.querySelector('#channel-settings-open'), management);
+  workspace.remove();
+  const hero = document.querySelector('.hero');
+  const heroActions = hero.querySelector('.hero-actions');
+  const create = document.createElement('button'); create.type = 'button'; create.className = 'hero-action primary'; create.textContent = '새 원본'; create.onclick = () => showPage('source'); heroActions.append(create);
+  const inboxCreate = document.createElement('button'); inboxCreate.type = 'button'; inboxCreate.className = 'page-cta'; inboxCreate.textContent = '새 원본 등록'; inboxCreate.onclick = () => showPage('source'); pages.get('inbox').prepend(inboxCreate);
+  showPage(currentPage);
+}
+setupPages();
 const scheduleInputs = new Map();
 const conflictChecks = new Set();
 const checkedChannels = new Set();
@@ -176,7 +220,7 @@ async function publishChecked(jobs) {
   await refresh();
   say(failures.length ? `일부 채널 발행에 실패했습니다.\n${failures.join('\n')}` : `${ready.length}개 채널 발행을 시작했습니다.`, 60_000);
 }
-function rememberSelection() { const params = new URLSearchParams({ token }); if (selectedJobId) params.set('job', selectedJobId); history.replaceState(null, '', `#${params}`); }
+function rememberSelection() { const params = new URLSearchParams({ token }); if (selectedJobId) params.set('job', selectedJobId); params.set('page', currentPage); history.replaceState(null, '', `#${params}`); }
 const statusLabels = { selected: '원본 등록', draft: '초안 검토', approved: '승인됨', awaiting_registration: '예약 준비', preparing: '편집기 준비', review_required: '변경 재검토', ready_to_register: '등록 대기', submitting: '예약 등록 중', registered: '예약 등록됨', verification_due: '공개 확인 필요', published: '발행 확인됨', unknown: '등록 결과 불명확', expired: '예약 만료', cancelled: '취소됨', failed: '실패' };
 const hasDraftStandard = job => !!(job.draft?.standard?.set && /^[0-9a-f]{64}$/.test(job.draft.standard.sha256 || ''));
 const displayStatus = job => job.status === 'published' && job.publication?.source === 'manual' ? '수동 발행 표시' : job.status === 'published' && job.publication?.source === 'implicit' ? '추정 발행 (공개 확인 필요)' :job.status === 'draft' && !hasDraftStandard(job) ? '지침 적용 확인 필요' : statusLabels[job.status] || '상태 확인 필요';
@@ -322,7 +366,7 @@ function campaignCard(key, allJobs) {
   const title = document.createElement('strong'); title.textContent = excerpt(source?.text || allJobs[0].draft?.title || '원본 사본 만료', 55);
   const meta = document.createElement('small'); meta.textContent = `${group.length}개 채널 글${off ? ` (꺼진 채널 ${off}개 제외)` : ''} · 원문 ${new Date(writtenAt(allJobs[0])).toLocaleDateString('ko-KR')} · ${allJobs[0].sources.length}개 출처`;
   const progress = document.createElement('span'); progress.className = 'campaign-progress'; progress.textContent = `${stageLabel}${scheduled ? ` · 예약 ${scheduled}` : ''} · 확인된 발행 ${published}/${group.length}${estimated ? ` · 추정 발행 ${estimated}` : ''}`;
-  item.append(title, meta, progress); item.onclick = () => { selectedCampaignId = key; selectedJobId = null; refresh().catch(error => say(error.message)); };
+  item.append(title, meta, progress); item.onclick = () => { selectedCampaignId = key; selectedJobId = null; showPage('detail'); refresh().catch(error => say(error.message)); };
   return item;
 }
 // Show the first `count` cards and scroll for the rest.
@@ -344,13 +388,20 @@ function channelBulkBar(allJobs) {
   allBox.checked = group.length > 0 && group.every(job => checkedChannels.has(job.id)); allBox.indeterminate = !allBox.checked && group.some(job => checkedChannels.has(job.id));
   allBox.onchange = () => { for (const job of group) allBox.checked ? checkedChannels.add(job.id) : checkedChannels.delete(job.id); refresh().catch(error => say(error.message)); };
   all.append(allBox, ` 전체 선택 (${checked().length}/${group.length})`);
+  const generate = button('선택 채널 초안 생성', async () => {
+    const targets = checked().filter(job => ['selected', 'draft'].includes(job.status));
+    if (!targets.length) throw new Error('초안을 생성할 채널을 선택하세요.');
+    for (const job of targets) await api('/api/generate', { jobId: job.id, provider: job.model });
+    say(`${targets.length}개 채널의 초안을 생성했습니다.`, 60_000);
+  }, () => checked().some(job => ['selected', 'draft'].includes(job.status)) ? null : '초안을 생성할 채널을 선택하세요.');
+  generate.classList.add('primary-action');
   const images = button('선택 채널 이미지 생성', async () => {
     const targets = checked().filter(job => job.status === 'draft' && missingImages(job));
     if (!targets.length) throw new Error('이미지를 만들 채널이 없습니다. 이미지가 남은 초안 채널을 선택하세요.');
     await generateImagesFor(targets.map(job => job.id));
   }, () => checked().length ? null : '채널을 선택하세요.');
   const publish = button('선택 채널 발행', async () => { await publishChecked(checked()); }, () => checked().length ? null : '채널을 선택하세요.');
-  bar.append(all, images, publish);
+  bar.append(all, generate, images, publish);
   return bar;
 }
 function channelPick(job) {
@@ -380,7 +431,7 @@ function channelCard(job) {
   item.append(channel, title, summary, status);
   const planned = job.schedule?.manualPost ? null : job.schedule?.at || job.plannedPublishAt;
   if (planned) { const time = document.createElement('small'); time.className = 'channel-publish-time'; time.textContent = `예약 시각 · ${new Date(planned).toLocaleString('ko-KR')}`; item.append(time); }
-  item.onclick = () => { selectedJobId = job.id; refresh().catch(error => say(error.message)); };
+  item.onclick = () => { selectedJobId = job.id; showPage('review'); refresh().catch(error => say(error.message)); };
   return item;
 }
 async function importManualImage(job, image) {
@@ -415,6 +466,7 @@ async function submitJob(event) {
     await api('/api/job', { accountIds, audience: form.audience, model: form.model, imageProvider: form.imageProvider, projectName: form.projectName, sources });
     event.target.reset();
     await refresh();
+    showPage('inbox');
   } catch (error) { say(error.message); }
 }
 let loginStatuses = {}, loginCheckedAt = 0;
@@ -517,7 +569,7 @@ async function refresh() {
   if (rememberedJob) selectedCampaignId = rememberedJob.campaignId || rememberedJob.id;
   if (!campaigns.has(selectedCampaignId)) selectedCampaignId = activeCampaigns.find(([, group]) => group.some(job => job.status === 'draft' && job.draft?.images?.length))?.[0] || activeCampaigns.find(([, group]) => group.some(job => job.status === 'draft'))?.[0] || activeCampaigns[0]?.[0] || sortedCampaigns[0]?.[0] || null;
   const campaignList = document.querySelector('#campaigns'); campaignList.replaceChildren(...activeCampaigns.map(([key, group]) => campaignCard(key, group)));
-  if (!activeCampaigns.length) { const empty = document.createElement('p'); empty.className = 'empty'; empty.textContent = archivedCampaigns.length ? '진행 중인 원본이 없습니다. 지난 원본은 아래 창고에 있습니다.' : '등록된 원본이 없습니다. 아래 계정·자료·제작 설정에서 계정을 추가하고 새 글을 만드세요.'; campaignList.append(empty); }
+  if (!activeCampaigns.length) { const empty = document.createElement('p'); empty.className = 'empty'; empty.textContent = archivedCampaigns.length ? '진행 중인 원본이 없습니다. 지난 원본은 아래 창고에 있습니다.' : '등록된 원본이 없습니다. 설정에서 계정을 추가하고 새 원본을 만드세요.'; campaignList.append(empty); }
   limitVisibleCards(campaignList, VISIBLE_SOURCES);
   const archive = document.querySelector('#archive');
   archive.hidden = archivedCampaigns.length === 0;
@@ -525,6 +577,14 @@ async function refresh() {
   document.querySelector('#archive-list').replaceChildren(...archivedCampaigns.map(([key, group]) => campaignCard(key, group)));
   if (archivedCampaigns.some(([key]) => key === selectedCampaignId)) archive.open = true;
   const group = campaigns.get(selectedCampaignId) || [];
+  const scheduleList = document.querySelector('#schedule-list'); scheduleList.replaceChildren();
+  for (const job of cache.state.jobs.filter(item => item.schedule?.at || item.plannedPublishAt || scheduledStatuses.includes(item.status))) {
+    const entry = document.createElement('button'); entry.type = 'button'; entry.className = 'pick-card schedule-card';
+    const title = document.createElement('strong'); title.textContent = `${channelName(job.id)} · ${job.draft?.title || '초안 생성 전'}`;
+    const detail = document.createElement('span'); detail.textContent = `${displayStatus(job)} · ${job.schedule?.at || job.plannedPublishAt ? new Date(job.schedule?.at || job.plannedPublishAt).toLocaleString('ko-KR') : '시각 미정'}`;
+    entry.append(title, detail); entry.onclick = () => { selectedJobId = job.id; showPage('review'); refresh().catch(error => say(error.message)); }; scheduleList.append(entry);
+  }
+  if (!scheduleList.children.length) { const empty = document.createElement('p'); empty.className = 'empty'; empty.textContent = '예약된 글이 없습니다. 초안을 검토하고 발행 시각을 정하세요.'; scheduleList.append(empty); }
   const sourceDetail = document.querySelector('#sources'); sourceDetail.replaceChildren();
   if (group.length) {
     const isArchived = group.some(job => job.archivedAt);
@@ -552,6 +612,10 @@ async function refresh() {
     const account = cache.registry.accounts.find(item => item.id === job.accountId);
     const title = document.createElement('h3'); title.textContent = job.draft?.title || '새 글 작업'; article.append(title);
     const meta = document.createElement('small'); meta.textContent = `${channelLabels[account?.channel] || '채널'} / ${account?.handle || '?'} · ${displayStatus(job)} · 글 ${job.model === 'claude' ? 'Claude Code' : 'Codex'} / 이미지 ${job.imageProvider === 'codex' ? 'Codex' : '직접 생성·연결'} · ${job.audience}`; article.append(meta);
+    if (job.status === 'selected') {
+      const generate = button('초안 생성', async () => { say('초안을 생성합니다. 오른쪽 작업 버튼에서 진행 상황을 확인하세요.', 300_000); await api('/api/generate', { jobId: job.id, provider: job.model }); });
+      generate.classList.add('primary-action'); article.append(generate);
+    }
     const usage = document.createElement('p'); usage.textContent = `이 글: ${usageText(job.modelUsage || [])} · 묶음: ${usageText(group.flatMap(item => item.modelUsage || []))}`; article.append(usage);
     const outcome = document.createElement('div'); outcome.className = 'outcome';
     const outcomeTitle = document.createElement('strong'); outcomeTitle.textContent = '예상 결과와 현재 상태'; outcome.append(outcomeTitle);
@@ -613,7 +677,7 @@ async function refresh() {
       if (job.status === 'unknown' && account?.channel === 'naver') recovery.append(button('네이버 예약 목록 다시 확인', async () => { const output = await api('/api/registration/recheck', { jobId: job.id }); say(output.result.verified ? '예약 등록을 확인했습니다.' : `등록 여부를 확인하지 못했습니다: ${output.result.reason}`); }));
       article.append(recovery);
     }
-    if (['selected','draft','approved','awaiting_registration','preparing','review_required','ready_to_register','expired'].includes(job.status)) article.append(button('이 발행 취소', async () => { if (confirm('이 계정의 발행 작업을 취소합니까?')) await api('/api/cancel', { jobId: job.id }); }));
+    if (['selected','draft','approved','awaiting_registration','preparing','review_required','ready_to_register','expired'].includes(job.status)) { const cancel = button('이 발행 취소', async () => { if (confirm('이 계정의 발행 작업을 취소합니까?')) await api('/api/cancel', { jobId: job.id }); }); cancel.classList.add('danger-action'); article.append(cancel); }
     if (job.draft) {
       const imageReview = document.createElement('section'); imageReview.className = 'image-review';
       const heading = document.createElement('h4'); heading.textContent = `이미지 ${job.draft.images.length}건`; imageReview.append(heading);
@@ -626,7 +690,7 @@ async function refresh() {
           const placement = document.createElement('div'); placement.className = 'image-placement';
           const select = document.createElement('select'); select.setAttribute('aria-label', `${image.description} 배치 위치`);
           const listLines = imageBlockedLines(paragraphs, job.draft.headings || []);
-          for (const [index, paragraph] of paragraphs.entries()) { const option = document.createElement('option'); option.value = String(index + 1); option.disabled = listLines.has(index) && index + 1 !== image.afterParagraph; option.textContent = `${index + 1}번째 문단 뒤 · ${excerpt(paragraph, 70)}${listLines.has(index) ? ' (목차·목록 안 · 선택 불가)' : ''}`; option.selected = index + 1 === image.afterParagraph; select.append(option); }
+          for (const [index] of paragraphs.entries()) { const option = document.createElement('option'); option.value = String(index + 1); option.disabled = listLines.has(index) && index + 1 !== image.afterParagraph; option.textContent = `${index + 1}번째 문단 뒤${listLines.has(index) ? ' (선택 불가)' : ''}`; option.selected = index + 1 === image.afterParagraph; select.append(option); }
           select.onchange = async () => { try { await api('/api/images/position', { jobId: job.id, imageId: image.id, afterParagraph: Number(select.value) }); await refresh(); say('이미지 위치를 저장했습니다.'); } catch (error) { say(error.message); } };
           placement.append(select);
           block.append(placement);
@@ -683,16 +747,23 @@ async function refresh() {
       const title = document.createElement('h4'); title.textContent = '발행'; panel.append(title);
       const social = SOCIAL_CHANNELS.includes(account?.channel);
       const note = document.createElement('p'); note.textContent = social ? `${account?.handle || job.accountHandle} · 이미지 ${job.draft.images.length}장 · 누르면 글을 승인하고 포스팅용 크롬에서 ${channelLabels[account.channel]} 작성 창을 채웁니다. 게시 버튼은 직접 누릅니다(플랫폼 약관상 자동 게시를 하지 않습니다).` : `${account?.handle || job.accountHandle} · 이미지 ${job.draft.images.length}장 · 발행을 누르면 표시된 글과 이미지를 함께 승인하고 지정 시각 예약 등록을 시작합니다.`; panel.append(note);
+      const conflicts = (job.diagnostics || []).filter(item => item.code === 'source_conflict');
+      if (conflicts.length) {
+        const warning = document.createElement('div'); warning.className = 'conflict-warning';
+        const heading = document.createElement('strong'); heading.textContent = '출처 충돌 확인 필요'; warning.append(heading);
+        for (const item of conflicts) { const detail = document.createElement('p'); detail.textContent = item.message || item.reason || item.detail || '출처 내용이 서로 맞지 않습니다. 원본을 확인하세요.'; warning.append(detail); }
+        const label = document.createElement('label'); label.className = 'check-label'; const conflict = document.createElement('input'); conflict.type = 'checkbox'; conflict.checked = conflictChecks.has(job.id); conflict.onchange = () => { conflict.checked ? conflictChecks.add(job.id) : conflictChecks.delete(job.id); publish.classList.toggle('blocked-action', !conflict.checked); publish.setAttribute('aria-disabled', String(!conflict.checked)); }; label.append(conflict, ' 충돌 내용을 확인했습니다'); warning.append(label); panel.append(warning);
+      }
       const row = document.createElement('div'); row.className = 'publish-row';
       const time = document.createElement('input'); time.type = 'datetime-local'; time.step = '600'; time.setAttribute('aria-label', '공개 시각'); time.value = scheduleInputs.get(job.id) || initialPublishTime(job); time.oninput = () => scheduleInputs.set(job.id, time.value);
       const missing = missingImages(job);
-      const publish = button(social ? '작성 창 채우기' : '발행', async () => { if (!social && cache.settings.autoSchedule?.enabled) await publishChecked([job]); else await publishJob(job, time.value); }, () => missing > 0 ? `이미지 ${missing}장을 아직 만들지 않아 발행할 수 없습니다. 이미지를 만들거나 제안을 제외하세요.` : null);
+      const publish = button(social ? '작성 창 채우기' : '발행', async () => { if (!social && cache.settings.autoSchedule?.enabled) await publishChecked([job]); else await publishJob(job, time.value); }, () => conflicts.length && !conflictChecks.has(job.id) ? '출처 충돌 내용을 확인한 뒤 체크하세요.' : missing > 0 ? `이미지 ${missing}장을 아직 만들지 않아 발행할 수 없습니다. 이미지를 만들거나 제안을 제외하세요.` : null);
+      publish.classList.add('primary-action'); publish.classList.toggle('blocked-action', conflicts.length > 0 && !conflictChecks.has(job.id)); publish.setAttribute('aria-disabled', String(conflicts.length > 0 && !conflictChecks.has(job.id)));
       if (!social) row.append(time);
       if (job.status === 'draft' && missing) row.append(button('이미지 만들기', async () => { await generateImagesFor([job.id]); }));
       row.append(publish); panel.append(row);
       if (job.plannedPublishMeta?.source === 'auto') panel.append(button('자동 배정 되돌리기', async () => { await api('/api/auto-schedule/undo', { batchId: job.plannedPublishMeta.batchId }); await refresh(); }));
       const hint = document.createElement('p'); hint.textContent = missing ? `이미지 ${missing}장을 먼저 만드세요.` : !hasDraftStandard(job) ? '지침 적용 기록이 없어 발행 시 확인 다이얼로그가 열립니다.' : '이미지마다 승인할 필요 없이 발행 한 번으로 진행합니다.'; panel.append(hint);
-      if (job.diagnostics?.some(item => item.code === 'source_conflict')) { const label = document.createElement('label'); const conflict = document.createElement('input'); conflict.type = 'checkbox'; conflict.checked = conflictChecks.has(job.id); conflict.onchange = () => conflict.checked ? conflictChecks.add(job.id) : conflictChecks.delete(job.id); label.append(conflict, ' 출처 충돌을 확인했습니다'); panel.append(label); }
       article.append(panel);
     }
     if (SOCIAL_CHANNELS.includes(account?.channel) && job.status === 'ready_to_register') {
