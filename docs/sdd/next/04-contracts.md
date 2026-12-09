@@ -1,5 +1,7 @@
 # Data Contracts
 
+`GET /api/recommended-setup`은 인증된 로컬 화면에 `ready`, `total`, 항목별 `id`·`ready`를 반환한다. 점검은 설정·작업 상태를 저장하지 않는다. 포스팅용 Chrome은 로컬 디버깅 연결 응답, Codex·Claude Code는 실행 파일과 로그인 파일의 존재, Assets Manager는 설정된 CLI 파일, MCP는 등록 서버의 허용 기록을 확인한다. 파일과 허용 기록은 실제 로그인 유효성이나 도구 실행 성공을 보장하지 않으므로 화면에 그 한계를 알린다.
+
 모든 지속 객체는 `schemaVersion`, 안정적 ID, `revision`, 생성·수정 시각을 가진다. 시간은 ISO 8601 UTC로 저장하고 화면에서 사용자 시간대로 표시한다. 버전 변경은 명시적 마이그레이션을 요구한다. 실제 필드 이름과 검증 구현은 각 단계에서 이 문서에 맞춰 확정한다.
 
 | 객체 | 필수 의미 |

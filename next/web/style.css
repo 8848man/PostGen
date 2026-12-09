@@ -48,7 +48,21 @@ main { max-width: 1800px; margin: auto; padding: 0 32px 80px; }
 .channel-pick.channel-off > input { cursor: not-allowed; }
 .channel-off-badge { width: max-content; padding: 2px 8px; border-radius: 999px; background: #e3e7ed; color: #4f5f75; font-size: 12px; font-weight: 800; }
 .hero { position: relative; }
-.hero-action { position: absolute; top: 20px; right: 20px; }
+.hero-actions { position: absolute; top: 20px; right: 20px; display: flex; gap: 8px; }
+.hero-action { border: 1px solid #a9c8ef; border-radius: 9px; padding: 8px 12px; background: #fff; color: #173b72; font: inherit; font-weight: 700; cursor: pointer; }
+#recommended-setup { width: min(660px, calc(100vw - 32px)); max-height: 85vh; overflow-y: auto; border: 1px solid #d6e1ee; border-radius: 14px; padding: 20px 22px; }
+#recommended-setup::backdrop { background: rgba(20, 36, 59, 0.35); }
+#recommended-setup h2 { margin-top: 0; }
+#recommended-setup-list { display: grid; gap: 16px; margin: 20px 0; }
+.setup-group { display: grid; gap: 8px; }
+.setup-group h3 { margin: 0; }
+.setup-item { border: 1px solid #d6e1ee; border-radius: 10px; padding: 12px; background: #f8fbff; }
+.setup-item strong { display: block; }
+.setup-item p { margin: 7px 0 0; line-height: 1.5; }
+.setup-status { float: right; border-radius: 999px; padding: 2px 8px; font-size: 13px; font-weight: 800; }
+.setup-status.ready { background: #daf4e4; color: #145c36; }
+.setup-status.missing { background: #fff0d4; color: #81520a; }
+@media (max-width: 700px) { .hero { padding-top: 84px; } .hero-actions { left: 32px; right: auto; } }
 #channel-settings { border: 1px solid #d6e1ee; border-radius: 14px; padding: 20px 22px; width: min(420px, calc(100vw - 48px)); }
 #channel-settings::backdrop { background: rgba(20, 36, 59, 0.35); }
 #channel-settings h2 { margin-top: 0; }

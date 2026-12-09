@@ -10,6 +10,13 @@ const checkedChannels = new Set();
 const LAST_BATCH_PUBLISH_TIME = 'postgen:last-batch-publish-time';
 const ARCHIVE_AFTER_DAYS = 14;
 const VISIBLE_SOURCES = 5;
+const SETUP_ITEMS = {
+  chrome: { group: '필수', title: '포스팅용 Chrome', why: '자동으로 작성 창을 채우거나 예약 등록할 때 필요합니다.', how: '포스팅용 Chrome 바로가기를 열고 PostGen 검토 화면을 다시 여세요.' },
+  codex: { group: '필수', title: 'Codex CLI 로그인', why: 'Codex로 글이나 이미지를 만들 때 필요합니다.', how: 'Codex CLI를 설치하고 Codex 앱에서 로그인한 뒤 PostGen을 다시 여세요.' },
+  claude: { group: '필수', title: 'Claude Code CLI 로그인', why: 'Claude Code로 글을 만들 때 필요합니다.', how: 'Claude Code CLI를 설치하고 로그인한 뒤 PostGen을 다시 여세요.' },
+  assets: { group: '필수', title: 'Assets Manager 표준 연결', why: '현재 검토 화면에서 표준을 적용한 초안을 만들 때 필요합니다.', how: 'Assets Manager의 cli.py 위치를 PostGen 실행 설정의 POSTGEN_ASSETS_CLI에 지정하고 다시 시작하세요. 이 연결은 MCP가 아닌 같은 컴퓨터의 CLI를 씁니다.' },
+  mcp: { group: '선택', title: 'MCP 자료 연결', why: '볼트 등 연결된 문서를 읽거나 허용된 도구로 작업할 때 편리합니다.', how: '아래 계정·자료·제작 설정의 MCP 연결에서 서버를 등록하고 도구 목록을 확인한 뒤 허용하세요.' }
+};
 let averageImageMs = 90_000;
 const missingImages = job => (job.draft?.images || []).filter(image => !image.generatedPath && !image.pendingPath).length;
 function defaultPublishTime() { const value = new Date(Date.now() + 24 * 60 * 60 * 1000); value.setSeconds(0, 0); value.setMinutes(Math.ceil(value.getMinutes() / 10) * 10); return localDateTime(value); }
@@ -849,6 +856,33 @@ document.querySelector('#activity-fab').onclick = () => {
   refreshActivity();
 };
 refresh().then(checkPostingLogins).catch(error => say(error.message));
+async function refreshRecommendedSetup() {
+  const result = await api('/api/recommended-setup');
+  document.querySelector('#recommended-setup-open').textContent = `권장 설정 ${result.ready}/${result.total}`;
+  const list = document.querySelector('#recommended-setup-list');
+  list.replaceChildren();
+  for (const groupName of ['필수', '선택']) {
+    const group = document.createElement('section'); group.className = 'setup-group';
+    const heading = document.createElement('h3'); heading.textContent = groupName === '필수' ? '필수 · 해당 기능을 쓸 때' : '선택 · 있으면 편리함'; group.append(heading);
+    for (const item of result.items.filter(entry => SETUP_ITEMS[entry.id]?.group === groupName)) {
+      const details = SETUP_ITEMS[item.id];
+      const card = document.createElement('div'); card.className = 'setup-item';
+      const status = document.createElement('span'); status.className = `setup-status ${item.ready ? 'ready' : 'missing'}`; status.textContent = item.ready ? '됨' : '안 됨';
+      const title = document.createElement('strong'); title.textContent = details.title;
+      const why = document.createElement('p'); why.textContent = `왜 필요한가요? ${details.why}`;
+      const how = document.createElement('p'); how.textContent = `여는 방법: ${details.how}`;
+      card.append(status, title, why, how); group.append(card);
+    }
+    list.append(group);
+  }
+}
+document.querySelector('#recommended-setup-open').onclick = async () => {
+  const dialog = document.querySelector('#recommended-setup');
+  dialog.showModal();
+  try { await refreshRecommendedSetup(); } catch (error) { say(error.message); }
+};
+document.querySelector('#recommended-setup-close').onclick = () => document.querySelector('#recommended-setup').close();
+refreshRecommendedSetup().catch(() => { document.querySelector('#recommended-setup-open').textContent = '권장 설정 확인'; });
 refreshActivity();
 document.querySelector('#login-recheck').onclick = () => checkPostingLogins();
 // After logging in from a badge the user comes back to this tab; re-check then, at most every 15 seconds.
