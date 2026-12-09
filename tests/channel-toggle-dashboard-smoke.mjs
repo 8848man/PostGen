@@ -36,8 +36,10 @@ try {
   page.on('pageerror', error => errors.push(error.message));
   await page.route('**/api/login-status', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ statuses: [] }) }));
   await page.goto(launch);
+  await page.getByRole('button', { name: '원본 상세', exact: true }).click();
   await page.locator('#channel-jobs .channel-pick').nth(1).waitFor();
   assert.match(await page.locator('#campaigns .campaign-card small').first().textContent(), /^2개 채널 글/);
+  await page.getByRole('button', { name: '설정', exact: true }).click();
   await page.locator('#recommended-setup-open').getByText(/권장 설정 \d\/5/).waitFor();
   await page.locator('#recommended-setup-open').click();
   const setupDialog = page.getByRole('dialog', { name: '권장 설정' });
@@ -57,6 +59,7 @@ try {
   assert.equal(await dialog.isVisible(), false);
   const settings = JSON.parse(fs.readFileSync(path.join(dir, 'next', 'settings.json'), 'utf8'));
   assert.equal(settings.channels.tistory, false);
+  await page.getByRole('button', { name: '원본 상세', exact: true }).click();
 
   // The Tistory post stays visible, greyed, and cannot be checked; counts and bulk actions cover Naver only.
   const off = page.locator('#channel-jobs .channel-pick.channel-off');
@@ -76,6 +79,7 @@ try {
   assert.match(await page.locator('#accounts option:disabled').textContent(), /꺼진 채널/);
 
   // Turning it back on restores the card.
+  await page.getByRole('button', { name: '설정', exact: true }).click();
   await page.getByRole('button', { name: '채널 설정' }).click();
   await dialog.getByRole('switch', { name: '티스토리 켜기' }).check();
   await dialog.getByRole('button', { name: '저장' }).click();

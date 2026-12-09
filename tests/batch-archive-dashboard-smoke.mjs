@@ -37,7 +37,7 @@ try {
   let activity = { activities: [], averageImageMs: 90_000 };
   await page.route('**/api/activity', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(activity) }));
   await page.goto(launch);
-  await page.locator('#channel-jobs .channel-pick').first().waitFor();
+  await page.locator('#campaigns > .campaign-card').first().waitFor();
 
   // Six recent sources: five fit, the sixth needs scrolling. The 2026-01-05 vault post went to the archive.
   assert.equal(await page.locator('#campaigns > .campaign-card').count(), 6);
@@ -51,6 +51,7 @@ try {
   assert.ok(saved.jobs.slice(0, 2).every(job => job.archivedAt) && saved.jobs.slice(2).every(job => !job.archivedAt));
 
   // Check every channel of the selected source and generate their images in one request.
+  await page.getByRole('button', { name: '원본 상세', exact: true }).click();
   let batch;
   await page.route('**/api/images/generate-batch', async route => { batch = route.request().postDataJSON(); await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ results: batch.jobIds.map(jobId => ({ jobId, generated: 2, requested: 2, error: null })), total: 4 }) }); });
   await page.locator('.channel-bulk label input').check();
@@ -73,6 +74,7 @@ try {
   await page.locator('#activity-fab').click();
 
   // Open the archived source and take it out of the archive.
+  await page.getByRole('button', { name: '작업함', exact: true }).click();
   await page.locator('#archive summary').click();
   await page.locator('#archive-list .campaign-card').click();
   await page.getByRole('button', { name: '창고에서 꺼내기' }).click();

@@ -48,7 +48,7 @@ try {
   const page = await browser.newPage();
   let publishRequests = 0, regenerationRequests = 0;
   page.on('request', request => { if (request.url().endsWith('/api/publish-reservation')) publishRequests++; if (request.url().endsWith('/api/images/regenerate')) regenerationRequests++; });
-  async function openJob(id) { await page.goto(`${launch}&job=${id}`); await page.reload(); await page.getByRole('button', { name: '발행', exact: true }).waitFor(); }
+  async function openJob(id) { await page.goto(`${launch}&job=${id}&page=review`); await page.reload(); await page.getByRole('button', { name: '발행', exact: true }).waitFor(); }
   await openJob(ids[0]);
   const publish = page.getByRole('button', { name: '발행', exact: true });
   const firstPublishButton = await publish.elementHandle();
