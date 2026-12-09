@@ -442,6 +442,7 @@ export function rescheduleExpired(state, id, at, { factsAndLinksReviewed = false
   return change(state, id, ['expired'], job => {
     if (!factsAndLinksReviewed) throw new Error('Facts and links need a new review');
     if (!iso(at) || Date.parse(at) <= now.getTime() + 10 * 60_000) throw new Error('Schedule must be at least ten minutes in the future');
+    if (Date.parse(at) % (10 * 60_000) !== 0) throw new Error('Schedule must use ten-minute increments');
     job.approval = { at: now.toISOString(), draftRevision: job.draft.revision, factsAndLinksReviewed: true, conflictAcknowledged: job.approval.conflictAcknowledged, ...(job.approval.standardUnverifiedAcknowledged ? { standardUnverifiedAcknowledged: true } : {}) };
     job.schedule = { at: new Date(at).toISOString(), expiresAt: new Date(Math.min(Date.parse(at), now.getTime() + 7 * DAY)).toISOString() };
     job.registration = null;
@@ -449,10 +450,19 @@ export function rescheduleExpired(state, id, at, { factsAndLinksReviewed = false
   });
 }
 
-export function refreshDue(state, now = new Date()) {
+export function refreshDue(state, now = new Date(), { recoverInterrupted = false } = {}) {
   const next = structuredClone(validateState(state));
   let changed = false;
   for (const job of next.jobs) {
+    if (job.status === 'submitting') {
+      if (recoverInterrupted || !Number.isFinite(Date.parse(job.submission?.startedAt)) || now.getTime() - Date.parse(job.submission.startedAt) >= 30 * 60_000) {
+        job.submission = { ...job.submission, outcome: 'unknown', reason: 'interrupted' };
+        job.status = 'unknown';
+        job.updatedAt = now.toISOString();
+        changed = true;
+      }
+      continue;
+    }
     if (!['scheduled','due','awaiting_registration','registered','verification_due'].includes(job.status)) continue;
     let updated = false;
     if (['scheduled','due'].includes(job.status)) { job.status = 'expired'; updated = true; }
@@ -494,7 +504,7 @@ export function approveEditorChanges(state, id, { factsAndLinksReviewed = false 
 export function beginScheduleSubmission(state, id, now = new Date()) {
   return change(state, id, ['ready_to_register'], job => {
     if (now.getTime() >= Date.parse(job.schedule.at) || job.approval.draftRevision !== job.draft.revision) throw new Error('Approved reservation is stale');
-    job.submission = { startedAt: new Date().toISOString(), outcome: 'unknown' };
+    job.submission = { startedAt: now.toISOString(), outcome: 'unknown' };
     job.status = 'submitting';
   });
 }

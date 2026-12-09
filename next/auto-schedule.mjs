@@ -1,6 +1,6 @@
 export const AUTO_RULE_VERSION = 1;
 const DAY = 86_400_000;
-const PENDING = new Set(['approved', 'awaiting_registration', 'preparing', 'review_required', 'ready_to_register', 'submitting', 'registered', 'verification_due']);
+const PENDING = new Set(['approved', 'awaiting_registration', 'preparing', 'review_required', 'ready_to_register', 'submitting', 'unknown', 'registered', 'verification_due']);
 const BLOGS = new Set(['naver', 'tistory']);
 const localDay = date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 const minutes = time => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
