@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { emptyState, createJob, setDraft, approveDraft, scheduleJob, startPreparation, reviewPreparation, beginScheduleSubmission, markScheduleUnknown, confirmPlatformSchedule, recordPublication, republishJob } from '../next/core.mjs';
+import { emptyState, createJob, setDraft, approveDraft, approveImagePlan, attachGeneratedImage, scheduleJob, startPreparation, reviewPreparation, beginScheduleSubmission, markScheduleUnknown, confirmPlatformSchedule, recordPublication, republishJob } from '../next/core.mjs';
 
 const source = { id: 's1', type: 'text', ref: 'user-input', text: 'fact' };
 const standard = { set: 'naver-blog-post', sha256: 'a'.repeat(64) };
@@ -11,7 +11,12 @@ const now = new Date('2026-11-20T00:00:00Z');
 function readyJob(images = []) {
   let state = createJob(emptyState(), { accountId: 'a', audience: 'reader', goal: 'inform', sources: [source] });
   const id = state.jobs[0].id;
-  state = approveDraft(setDraft(state, id, { title: 'title', body: 'body', claims: [], images, standard, ...(images.length ? { imagePlanApproved: true } : {}) }), id);
+  state = setDraft(state, id, { title: 'title', body: 'body', claims: [], images, standard });
+  if (images.length) {
+    state = approveImagePlan(state, id);
+    for (const image of images) if (image.generatedPath) state = attachGeneratedImage(state, id, image.id, image.generatedPath, { passed: true });
+  }
+  state = approveDraft(state, id);
   state = scheduleJob(state, id, '2026-11-25T00:00:00Z', now);
   state = startPreparation(state, id, new Date('2026-11-20T01:00:00Z'));
   state = reviewPreparation(state, id, { editorUrl: 'https://example.com/edit', visibleAccount: 'a', title: 'title', body: 'body', uploadedImages: images.map(image => image.id) });

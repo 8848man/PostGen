@@ -13,6 +13,25 @@ async function managedCandidate(file) {
   return canonical;
 }
 
+export async function validatedImageUploadPath(file) {
+  if (typeof file !== 'string' || !path.isAbsolute(file)) throw new Error('Approved image path must be absolute');
+  const canonical = await managedCandidate(file);
+  const extension = path.extname(canonical).toLowerCase();
+  if (!allowed.has(extension)) throw new Error('Approved image type is unsupported');
+  const stat = await fs.stat(canonical);
+  if (!stat.isFile() || stat.size < 1 || stat.size > 15_000_000) throw new Error('Approved image file is invalid');
+  const handle = await fs.open(canonical, 'r');
+  try {
+    const header = Buffer.alloc(12);
+    await handle.read(header, 0, 12, 0);
+    const png = header.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'));
+    const jpeg = header.subarray(0, 3).equals(Buffer.from('ffd8ff', 'hex'));
+    const webp = header.subarray(0, 4).toString() === 'RIFF' && header.subarray(8, 12).toString() === 'WEBP';
+    if (!(extension === '.png' && png || ['.jpg', '.jpeg'].includes(extension) && jpeg || extension === '.webp' && webp)) throw new Error('Approved image content changed');
+  } finally { await handle.close(); }
+  return canonical;
+}
+
 export async function previewGeneratedImage(file) {
   const canonical = await managedCandidate(file);
   const mime = allowed.get(path.extname(canonical).toLowerCase());

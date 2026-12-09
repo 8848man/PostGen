@@ -1,6 +1,7 @@
 import { generateHostImage } from './host-image.mjs';
 import { checkHostImage } from './host-image-check.mjs';
 import { importGeneratedImage, discardGeneratedImage } from './images.mjs';
+import { redactSensitiveText } from './redact.mjs';
 
 export async function runImageAttempts(input, { remaining, autoCheck }, deps = {}) {
   const generate = deps.generate || generateHostImage;
@@ -20,7 +21,7 @@ export async function runImageAttempts(input, { remaining, autoCheck }, deps = {
         verdict = checked.check;
         checkUsage = checked.usage;
       } catch (error) {
-        verdict = { passed: false, reason: `자동 점검 오류: ${String(error.message).slice(0, 400)}` };
+        verdict = { passed: false, reason: `자동 점검 오류: ${redactSensitiveText(String(error.message).slice(0, 400))}` };
       }
     }
     attempts.push({ usage: generated.usage, imageUsage: generated.imageUsage, check: verdict, checkUsage });

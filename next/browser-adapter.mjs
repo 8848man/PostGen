@@ -7,6 +7,7 @@ import { bodyBlocks, blockDifference, headingOccurrence, tistoryHtml } from '../
 import { leaveDialogsToUser, markAutomationPage } from './browser-dialogs.mjs';
 import { fillSocialComposer, socialSignedIn } from './social-composer.mjs';
 import { SOCIAL_HOSTS, isSocialChannel } from '../skill/postgen/scripts/channel-rules.mjs';
+import { validatedImageUploadPath } from './images.mjs';
 
 const sessions = new Map();
 let attachedEdge = null;
@@ -98,7 +99,7 @@ export async function fillEditorPage(page, mapping, job) {
       if (await page.locator(slot.paragraphSelector).count() < image.afterParagraph) throw new Error('Image target paragraph unavailable');
       const before = await page.locator(slot.renderedImageSelector).count();
       if (before !== 0) throw new Error('Image slot already contains an image');
-      await fileInput.setInputFiles(image.generatedPath);
+      await fileInput.setInputFiles(await validatedImageUploadPath(image.generatedPath));
       await page.locator(slot.renderedImageSelector).waitFor({ state: 'visible', timeout: 30_000 });
       const after = await page.locator(slot.renderedImageSelector).count();
       if (after !== 1) throw new Error('Image placement could not be verified');
@@ -350,7 +351,7 @@ export async function uploadNaverImages(page, images) {
     await page.keyboard.press('End');
     const chooser = page.waitForEvent('filechooser', { timeout: 10_000 });
     await frame.getByRole('button', { name: '사진 추가' }).click();
-    await (await chooser).setFiles(image.generatedPath);
+    await (await chooser).setFiles(await validatedImageUploadPath(image.generatedPath));
     let newSources = [];
     for (let attempt = 0; attempt < 60; attempt++) {
       newSources = (await frame.locator('.se-image img.se-image-resource').evaluateAll(elements => elements.map(element => element.getAttribute('src')))).filter(source => source && !before.has(source) && /^https:\/\/blogfiles\.pstatic\.net\//.test(source));
@@ -409,7 +410,7 @@ export async function uploadTistoryImages(page, images, expectedBlocks = null) {
     await page.locator('#mceu_0-open').click();
     const chooser = page.waitForEvent('filechooser', { timeout: 10_000 });
     await page.locator('#attach-image').click();
-    await (await chooser).setFiles(image.generatedPath);
+    await (await chooser).setFiles(await validatedImageUploadPath(image.generatedPath));
     let newSources = [];
     for (let attempt = 0; attempt < 60; attempt++) {
       newSources = (await frame.locator('#tinymce img').evaluateAll(elements => elements.map(element => element.getAttribute('src')))).filter(source => source && !before.has(source) && /^https:\/\/blog\.kakaocdn\.net\//.test(source));

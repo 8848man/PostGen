@@ -2,6 +2,7 @@
 // browser input, ...) run inside the server, often in hidden child processes, so the page alone cannot tell
 // what is still running after a reload or from another tab. Kept in memory: a server restart ends that work too.
 import crypto from 'node:crypto';
+import { redactSensitiveText } from './redact.mjs';
 
 export const TRACKED_ROUTES = {
   '/api/job': '작업 만들기(자료 수집)',
@@ -34,7 +35,7 @@ export function createActivityLog(now = () => Date.now()) {
     start({ route, label, jobId = null, imageId = null, title = null, detail = null }) {
       const duplicate = [...entries.values()].find(entry => entry.status === 'running' && entry.route === route && entry.jobId === jobId && entry.imageId === imageId && jobId);
       if (duplicate) throw new Error(`${label} is already running for this item; wait for it to finish`);
-      const entry = { id: crypto.randomUUID(), route, label, jobId, imageId, title, detail, status: 'running', startedAt: now(), finishedAt: null, error: null, progress: null };
+      const entry = { id: crypto.randomUUID(), route, label, jobId, imageId, title: redactSensitiveText(title), detail: redactSensitiveText(detail), status: 'running', startedAt: now(), finishedAt: null, error: null, progress: null };
       entries.set(entry.id, entry);
       return entry.id;
     },
@@ -43,13 +44,13 @@ export function createActivityLog(now = () => Date.now()) {
       const entry = entries.get(id);
       if (!entry || entry.status !== 'running' || !Number.isInteger(done) || !Number.isInteger(total) || total < 1) return;
       entry.progress = { done: Math.min(done, total), total, itemStartedAt: now() };
-      if (detail !== undefined) entry.detail = detail;
+      if (detail !== undefined) entry.detail = redactSensitiveText(detail);
     },
     finish(id, error = null) {
       const entry = entries.get(id);
       if (!entry || entry.status !== 'running') return;
       entry.status = error ? 'failed' : 'done';
-      entry.error = error ? String(error).slice(0, 300) : null;
+      entry.error = error ? redactSensitiveText(String(error).slice(0, 300)) : null;
       entry.finishedAt = now();
       prune();
     },

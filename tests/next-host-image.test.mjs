@@ -30,6 +30,8 @@ test('Codex image output is accepted only from the completed run thread', async 
       run: async (_, args) => { argumentsSeen = args; return { code: 1, stdout: events, stderr: 'unrelated tool warning' }; }
     });
     assert.deepEqual(argumentsSeen.slice(argumentsSeen.indexOf('--image') + 1, argumentsSeen.indexOf('--image') + 2), [reference]);
+    assert.ok(argumentsSeen.includes('features.shell_tool=false'));
+    assert.ok(argumentsSeen.includes('include_apply_patch_tool=false'));
     assert.equal(argumentsSeen.at(-1), '-');
     assert.equal(argumentsSeen.includes('-m'), false);
     await generateHostImage({ request: { text: 'scene' }, scene: 'scene', model: 'gpt-6-sol' }, {
