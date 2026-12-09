@@ -43,11 +43,14 @@ export async function codexJson(prompt, schemaPath, options = {}) {
 }
 
 export function codexTextArgs(schemaPath, options = {}) {
-  // Text generation has all evidence in the prompt. Remove the shell tool so untrusted
-  // source text cannot induce a local file read during this Codex run.
+  // Codex CLI 0.167 still declares Code Mode tools when shell_tool is disabled.
+  // Disable the host as well so a requested tool call fails closed. Keep the
+  // read-only sandbox as a second boundary around untrusted source text.
   const args = ['exec', '--ignore-user-config', '--ephemeral', '--sandbox', 'read-only',
-    '--config', 'features.shell_tool=false', '--config', 'features.multi_agent=false',
-    '--config', 'include_apply_patch_tool=false', '--config', 'features.view_image_tool=false',
+    '--disable', 'shell_tool', '--disable', 'unified_exec',
+    '--disable', 'code_mode', '--disable', 'code_mode_host',
+    '--disable', 'multi_agent', '--disable', 'view_image',
+    '--disable', 'image_generation', '--disable', 'apps', '--disable', 'plugins',
     '--config', 'web_search="disabled"',
     '--skip-git-repo-check', '--json', '--output-schema', path.resolve(schemaPath)];
   if (options.model) args.push('-m', options.model);
