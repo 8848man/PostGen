@@ -31,5 +31,5 @@ test('dedicated posting Chrome is accepted and a closed one gives a clear hint',
   const connect = async () => ({ contexts: () => [defaultContext] });
   const connected = await connectExistingEdge('http://127.0.0.1:9222', connect, async () => ({ Browser: 'Chrome/142.0.0.0' }));
   assert.equal(connected.context, defaultContext);
-  await assert.rejects(connectExistingEdge('http://127.0.0.1:9222', connect, async () => { throw new Error('ECONNREFUSED'); }), /Open the posting Chrome shortcut first/);
+  await assert.rejects(connectExistingEdge('http://127.0.0.1:9222', connect, async () => { throw new Error('ECONNREFUSED'); }), /포스팅용 크롬 바로가기로 브라우저를 연 뒤 다시 시도하세요/);
 });

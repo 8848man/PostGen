@@ -33,7 +33,7 @@ export async function connectExistingEdge(value, connect = (endpoint, options) =
   const endpoint = edgeCdpEndpoint(value);
   if (endpoint !== 'msedge') {
     let version;
-    try { version = await readVersion(endpoint); } catch { throw new Error('Browser debugging endpoint is unavailable. Open the posting Chrome shortcut first'); }
+    try { version = await readVersion(endpoint); } catch { throw new Error('포스팅용 크롬에 연결할 수 없습니다. 바탕화면의 포스팅용 크롬 바로가기로 브라우저를 연 뒤 다시 시도하세요. 바로가기가 없다면 next/README.md의 포스팅용 크롬 연결 안내를 확인하세요.'); }
     // Edge or Chrome only: a dedicated Chrome profile started with --remote-debugging-port does not ask for approval per connection.
     if (typeof version?.Browser !== 'string' || !/^(Edg|Chrome)\//.test(version.Browser)) throw new Error('The local debugging endpoint is not Microsoft Edge or Google Chrome');
   }

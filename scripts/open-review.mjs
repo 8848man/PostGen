@@ -19,7 +19,7 @@ const hasCurrentReviewScreen = root => {
 
 export function resolveAppRoot(root = projectRoot) {
   if (hasCurrentReviewScreen(root)) return root;
-  throw new Error('The current image review screen is unavailable. Update this checkout to the merged master branch.');
+  throw new Error('현재 검토 화면 파일을 찾지 못했습니다. PostGen 저장소를 최신 기본 브랜치로 갱신한 뒤 다시 실행하세요.');
 }
 
 export function resolveDataDir(env = process.env, home = os.homedir()) {
@@ -70,39 +70,39 @@ export function fetchOrigin(root = projectRoot, runGit = spawnSync, files = fs, 
 export function startReview({ noBrowser = false, root = projectRoot, env = process.env } = {}) {
   const appRoot = resolveAppRoot(root);
   const fetch = fetchOrigin(appRoot);
-  if (!fetch.ok) console.warn(`Could not fetch origin; the local origin/master may be out of date. Last successful fetch: ${fetch.lastFetchAt || 'unknown'}.`);
+  if (!fetch.ok) console.warn(`원격 코드 확인에 실패했습니다. 지금은 로컬 코드를 사용합니다. 마지막 확인: ${fetch.lastFetchAt || '확인 불가'}. 인터넷 연결을 확인한 뒤 다시 실행하세요.`);
   const behind = checkoutLag(appRoot);
-  if (behind) console.warn(`PostGen code is ${behind} commit(s) behind origin/master. Update this checkout to use the latest review screen.`);
+  if (behind) console.warn(`PostGen 코드가 origin/master보다 ${behind}개 커밋 뒤에 있습니다. 최신 검토 화면을 쓰려면 이 작업 폴더를 갱신하세요.`);
   const dataDir = resolveDataDir(env);
   const childEnv = { ...env, ...(dataDir ? { POSTGEN_DATA_DIR: dataDir } : {}), POSTGEN_BROWSER_CDP_ENDPOINT: 'http://127.0.0.1:9333' };
   const server = spawn(process.execPath, [path.join(appRoot, 'next', 'server.mjs')], { cwd: appRoot, env: childEnv, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
   let buffer = '';
   let opened = false;
-  console.log(`PostGen code: ${appRoot}`);
-  console.log(`PostGen data: ${dataDir || 'default user data directory'}`);
+  console.log(`PostGen 코드 폴더: ${appRoot}`);
+  console.log(`PostGen 데이터 폴더: ${dataDir || '기본 사용자 데이터 폴더'}`);
   server.stdout.on('data', part => {
     if (opened) return;
     buffer += part.toString('utf8');
     const newline = buffer.indexOf('\n');
     if (newline < 0) return;
     const url = buffer.slice(0, newline).trim();
-    if (!/^http:\/\/127\.0\.0\.1:\d+\/#token=[A-Za-z0-9_-]+$/.test(url)) { console.error(`Unexpected server address: ${url}`); server.kill(); return; }
+    if (!/^http:\/\/127\.0\.0\.1:\d+\/#token=[A-Za-z0-9_-]+$/.test(url)) { console.error(`검토 화면 주소를 확인할 수 없습니다: ${url}. 서버 출력을 확인한 뒤 다시 실행하세요.`); server.kill(); return; }
     opened = true;
-    console.log(`Review screen: ${url}`);
-    console.log('Keep this window open while using PostGen. Press Ctrl+C to stop.');
+    console.log(`검토 화면: ${url}`);
+    console.log('PostGen을 사용하는 동안 이 창을 열어 두세요. 종료하려면 Ctrl+C를 누르세요.');
     if (noBrowser) return;
-    if (process.platform !== 'win32') { console.error('Open the address above in a browser.'); return; }
+    if (process.platform !== 'win32') { console.error('위 검토 화면 주소를 브라우저에서 여세요.'); return; }
     const shortcut = path.join(os.homedir(), 'Desktop', '포스팅용 크롬.lnk');
-    if (!fs.existsSync(shortcut)) { console.error(`Posting Chrome shortcut not found: ${shortcut}. Open the address above in posting Chrome.`); return; }
+    if (!fs.existsSync(shortcut)) { console.error(`바탕화면에서 '포스팅용 크롬' 바로가기를 찾지 못했습니다: ${shortcut}. 우선 위 주소를 브라우저에 붙여 넣어 검토하세요. 예약 등록을 하려면 next/README.md의 '포스팅용 크롬 연결'을 따라 바로가기를 준비하세요.`); return; }
     const quote = value => `'${value.replaceAll("'", "''")}'`;
     const browser = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `Start-Process -FilePath ${quote(shortcut)} -ArgumentList ${quote(url)} -WindowStyle Normal`], { stdio: 'ignore', windowsHide: true });
-    browser.on('error', error => console.error(`Could not open posting Chrome: ${error.message}. Open the address above manually.`));
-    browser.on('exit', code => { if (code) console.error(`Could not open posting Chrome (exit ${code}). Open the address above manually.`); });
+    browser.on('error', error => console.error(`포스팅용 크롬을 열지 못했습니다: ${error.message}. 위 검토 화면 주소를 브라우저에 붙여 넣으세요.`));
+    browser.on('exit', code => { if (code) console.error(`포스팅용 크롬을 열지 못했습니다(종료 코드 ${code}). 위 검토 화면 주소를 브라우저에 붙여 넣으세요.`); });
     browser.unref();
   });
   server.stderr.on('data', part => process.stderr.write(part));
-  server.on('error', error => { console.error(`Could not start PostGen: ${error.message}`); process.exitCode = 1; });
-  server.on('exit', code => { if (!opened) console.error(`PostGen exited before the review screen opened (code ${code}).`); if (code && code !== 0) process.exitCode = code; });
+  server.on('error', error => { console.error(`PostGen 서버를 시작하지 못했습니다: ${error.message}. Node.js 설치와 npm install 실행 여부를 확인하세요.`); process.exitCode = 1; });
+  server.on('exit', code => { if (!opened) console.error(`검토 화면이 열리기 전에 PostGen 서버가 종료됐습니다(종료 코드 ${code}). 위 오류를 확인하고 README.md의 '첫 실행 문제 해결'을 참고하세요.`); if (code && code !== 0) process.exitCode = code; });
   process.on('SIGINT', () => server.kill());
   process.on('SIGTERM', () => server.kill());
   return server;
