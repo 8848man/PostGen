@@ -51,4 +51,4 @@
 - Codex·Claude Code의 화면 호출 및 백그라운드 실행 경로와 모델/이미지 기능.
 - 사용자가 지정하는 MCP 서버의 도구·권한 정보, 초안 입력 여부, 실제 계정에 대한 연결 검증.
 - 보관 기한 정리의 실제 장기 실행·복원·영구 삭제 검증.
-- 제공자 포트(N-035)의 설계 미결정 사항은 2026-12-09 사람 결정으로 닫았다([Provider Ports](08-provider-ports.md) 7절). 남은 확인: AI 앱 결과 형식(JSON 우선·고정 제목 Markdown 대안, 잠정)의 실제 ChatGPT·Claude 웹/앱 확인, Assets Manager 없는 사용자의 샘플 기본 규칙 세부 설계.
+- 제공자 포트(N-035)의 설계 미결정 사항은 2026-12-09 사람 결정으로 닫았다([Provider Ports](08-provider-ports.md) 7절). 남은 확인: AI 앱 결과 형식(JSON 우선·고정 제목 Markdown 대안, 잠정)의 실제 ChatGPT·Claude 웹/앱 확인. Assets Manager 없는 사용자의 샘플 기본 규칙은 [Sample Default Rules](09-sample-default-rules.md)에 설계했고 코드는 아직 없다. 그 문서 8절의 사람 확인 항목(N-022 다이얼로그, 넘기기에 글 원문 발췌 포함, 샘플 한도)이 남았다.
