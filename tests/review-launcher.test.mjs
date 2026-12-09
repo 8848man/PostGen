@@ -61,9 +61,9 @@ test('launcher uses only this checkout and never falls back to a worktree or an 
       fs.writeFileSync(path.join(root, 'next', 'server.mjs'), reservation ? "'/api/publish-reservation'" : "'/api/state'");
     };
     writeScreen(path.join(dir, '.worktrees', 'image-placement-preview'));
-    assert.throws(() => resolveAppRoot(dir), /current image review screen/);
+    assert.throws(() => resolveAppRoot(dir), /현재 검토 화면 파일을 찾지 못했습니다/);
     writeScreen(dir, { reservation: false });
-    assert.throws(() => resolveAppRoot(dir), /current image review screen/);
+    assert.throws(() => resolveAppRoot(dir), /현재 검토 화면 파일을 찾지 못했습니다/);
     writeScreen(dir);
     assert.equal(resolveAppRoot(dir), dir);
     assert.equal(resolveDataDir({ POSTGEN_DATA_DIR: dir }), dir);
@@ -81,7 +81,7 @@ test('launcher starts the review UI and exposes its token URL without opening a 
   let timer;
   try {
     const url = await Promise.race([
-      new Promise((resolve, reject) => { let output = ''; child.stdout.on('data', part => { output += part; const match = output.match(/Review screen: (http:\/\/127\.0\.0\.1:\d+\/#token=[A-Za-z0-9_-]+)/); if (match) resolve(match[1]); }); child.on('error', reject); child.on('exit', code => reject(new Error(`Launcher exited ${code}: ${output}`))); }),
+      new Promise((resolve, reject) => { let output = ''; child.stdout.on('data', part => { output += part; const match = output.match(/검토 화면: (http:\/\/127\.0\.0\.1:\d+\/#token=[A-Za-z0-9_-]+)/); if (match) resolve(match[1]); }); child.on('error', reject); child.on('exit', code => reject(new Error(`Launcher exited ${code}: ${output}`))); }),
       new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Launcher did not print a review URL')), 10_000); })
     ]);
     const parsed = new URL(url);

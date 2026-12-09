@@ -73,7 +73,7 @@ flowchart LR
 
 ## 빠른 시작
 
-필요한 것: Node.js 20 이상, Codex CLI.
+Skill로 글을 쓰려면 Node.js 20 이상과 로그인한 Codex CLI가 필요합니다. 로컬 검토 화면을 여는 데는 Codex CLI 로그인이나 포스팅용 크롬이 필요하지 않습니다. 포스팅용 크롬은 자동 예약 등록을 할 때 준비합니다.
 
 ```powershell
 node install.mjs     # 한 번만. Skill만 쓸 때는 npm 설치가 필요 없습니다
@@ -97,7 +97,18 @@ npm install          # 브라우저 예약에 playwright-core가 필요
 npm run next
 ```
 
-Windows에서는 [start-postgen-review.cmd](start-postgen-review.cmd)를 실행하면 검토 화면 서버와 전용 크롬이 함께 열립니다. 데이터 폴더는 `POSTGEN_DATA_DIR`로 바꿀 수 있습니다. 계정 등록은 `npm run accounts -- add-account naver <계정명> <기본목표>`, 목록은 `npm run accounts -- list`입니다.
+Windows에서는 [start-postgen-review.cmd](start-postgen-review.cmd)를 실행하세요. 바탕화면에 `포스팅용 크롬` 바로가기가 있으면 그 브라우저로 검토 화면을 열고, 없어도 출력된 주소를 일반 브라우저에 붙여 넣어 검토할 수 있습니다. 자동 예약 등록에는 [포스팅용 크롬 연결 안내](next/README.md#포스팅용-크롬-연결-권장-디버깅-허용을-매번-묻지-않음)를 따르세요. 데이터 폴더는 `POSTGEN_DATA_DIR`로 바꿀 수 있습니다. 계정 등록은 `npm run accounts -- add-account naver <계정명> <기본목표>`, 목록은 `npm run accounts -- list`입니다.
+
+### 첫 실행 문제 해결
+
+| 화면에 보이는 안내 | 다음 조치 |
+|---|---|
+| `Node.js 20 이상이 필요합니다` | [Node.js 다운로드](https://nodejs.org/ko/download)에서 설치하고 새 명령 창에서 바로가기를 다시 실행합니다. |
+| `포스팅용 크롬 바로가기를 찾지 못했습니다` | 출력된 검토 화면 주소를 브라우저에 붙여 넣습니다. 자동 예약 등록을 쓰기 전에만 위 연결 안내에 따라 바로가기를 만듭니다. |
+| `포스팅용 크롬에 연결할 수 없습니다` | 바로가기로 포스팅용 크롬을 연 다음 다시 시도합니다. 검토 화면만 쓸 때는 연결이 필요하지 않습니다. |
+| `검토 화면이 열리기 전에 PostGen 서버가 종료됐습니다` | `npm install`을 한 번 실행한 뒤 다시 열고, 같은 창에서 먼저 출력된 오류를 확인합니다. |
+
+현재 코드에서 화면의 AI 초안 생성은 선택한 Codex·Claude Code CLI를 호출합니다. 해당 제공자를 사용할 때는 그 CLI 설치와 로그인이 필요합니다. 기본 `AI 앱으로 넘기기` 흐름은 [목표 제품 설계](docs/sdd/next/README.md)에 포함돼 있으며 아직 구현되지 않았습니다.
 
 ## 검증
 
