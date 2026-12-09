@@ -546,6 +546,7 @@ async function openPostingLogin(accountId, loggedIn) {
 }
 async function refresh() {
   cache = await api('/api/state');
+  if (cache.warnings?.length) say(`작업 상태를 저장하지 못했습니다. 마지막 저장 상태를 표시합니다. ${cache.warnings.join(' ')}`, 60_000);
   renderPostingAccounts();
   const settingsForm = document.querySelector('#settings');
   for (const name of ['retentionMonths', 'maxImageGenerations']) settingsForm.elements[name].value = String(cache.settings[name]);

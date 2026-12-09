@@ -52,8 +52,21 @@ export function validateState(state) {
 }
 
 export function loadState(file = nextPath()) {
-  if (!fs.existsSync(file)) return emptyState();
-  return validateState(JSON.parse(fs.readFileSync(file, 'utf8')));
+  if (!fs.existsSync(file)) {
+    if (!fs.existsSync(`${file}.bak1`) && !fs.existsSync(`${file}.bak2`)) return emptyState();
+    throw new Error(`State file is missing: ${file}. Check ${file}.bak1 and ${file}.bak2, then restore a verified backup manually while PostGen is stopped.`);
+  }
+  try { return validateState(JSON.parse(fs.readFileSync(file, 'utf8'))); }
+  catch (error) {
+    if (error.code && error.code !== 'ENOENT') throw error;
+    throw new Error(`State file is damaged: ${file}. Check ${file}.bak1 and ${file}.bak2, then restore a verified backup manually while PostGen is stopped. Cause: ${error.message}`, { cause: error });
+  }
+}
+
+function replaceBackup(source, target) {
+  const temp = `${target}-${crypto.randomUUID()}.tmp`;
+  try { fs.copyFileSync(source, temp); fs.renameSync(temp, target); }
+  finally { if (fs.existsSync(temp)) fs.unlinkSync(temp); }
 }
 
 function withFileLock(file, action) {
@@ -139,7 +152,14 @@ export function saveState(next, expectedRevision, file = nextPath(), { draftLock
     }
     const dir = path.dirname(file);
     const temp = path.join(dir, `.jobs-${crypto.randomUUID()}.tmp`);
-    try { fs.writeFileSync(temp, JSON.stringify(next, null, 2) + '\n', { flag: 'wx', mode: 0o600 }); fs.renameSync(temp, file); }
+    try {
+      fs.writeFileSync(temp, JSON.stringify(next, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+      if (fs.existsSync(file)) {
+        if (fs.existsSync(`${file}.bak1`)) replaceBackup(`${file}.bak1`, `${file}.bak2`);
+        replaceBackup(file, `${file}.bak1`);
+      }
+      fs.renameSync(temp, file);
+    }
     finally { if (fs.existsSync(temp)) fs.unlinkSync(temp); }
     return next;
   });
