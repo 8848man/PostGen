@@ -48,6 +48,7 @@ try {
   await page.getByRole('button', { name: '작성 창 채우기' }).click();
   await page.waitForFunction(() => document.querySelector('#message')?.textContent?.includes('게시 버튼을 직접 누른 뒤'));
   assert.equal(loadState().jobs[0].schedule.manualPost, true);
+  page.on('dialog', dialog => dialog.accept());
   await page.getByRole('button', { name: '게시 완료 표시' }).click();
   await page.waitForFunction(() => document.querySelector('#message')?.textContent?.includes('게시 완료로 표시했습니다'));
   const done = loadState().jobs[0];

@@ -1,8 +1,9 @@
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 
-export function toolFingerprint(tools) {
-  return crypto.createHash('sha256').update(JSON.stringify(tools.map(tool => ({ name: tool.name, inputSchema: tool.inputSchema })).sort((a,b) => a.name.localeCompare(b.name)))).digest('hex');
+export function toolFingerprint(tools, config = {}) {
+  const listed = tools.map(tool => ({ name: tool.name, inputSchema: tool.inputSchema })).sort((a,b) => a.name.localeCompare(b.name));
+  return crypto.createHash('sha256').update(JSON.stringify({ command: config.command, args: config.args, tools: listed })).digest('hex');
 }
 
 export async function withMcpServer(config, run) {
@@ -40,7 +41,7 @@ export async function withMcpServer(config, run) {
     const listing = await request('tools/list');
     const tools = listing?.tools || [];
     if (!Array.isArray(tools)) throw new Error('Invalid MCP tool list');
-    return await run({ tools, fingerprint: toolFingerprint(tools), callTool: (name, args) => request('tools/call', { name, arguments: args }) });
+    return await run({ tools, fingerprint: toolFingerprint(tools, config), callTool: (name, args) => request('tools/call', { name, arguments: args }) });
   } finally { child.stdin.end(); child.kill(); }
 }
 

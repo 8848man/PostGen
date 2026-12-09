@@ -32,3 +32,20 @@ test('UI draft lock prevents Skill CLI edits and requires the current draft revi
     assert.throws(() => saveState(setDraft(initial, id, draft), 1, file), /State changed/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('stale state lock is kept for a live process and cleared for a dead owner', () => {
+  const dir = fs.mkdtempSync(path.join(path.resolve('tests'), '.postgen-lock-'));
+  const file = path.join(dir, 'jobs.json');
+  const lockFile = `${file}.write.lock`;
+  try {
+    fs.writeFileSync(lockFile, String(process.pid));
+    const old = new Date(Date.now() - 120_000);
+    fs.utimesSync(lockFile, old, old);
+    assert.throws(() => acquireDraftLock('missing', file), /State is busy/);
+    assert.equal(fs.readFileSync(lockFile, 'utf8'), String(process.pid));
+    fs.writeFileSync(lockFile, '2147483647');
+    fs.utimesSync(lockFile, old, old);
+    assert.throws(() => acquireDraftLock('missing', file), /Draft is not editable/);
+    assert.equal(fs.existsSync(lockFile), false);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

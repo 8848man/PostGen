@@ -2,7 +2,9 @@ export const AUTO_RULE_VERSION = 1;
 const DAY = 86_400_000;
 const PENDING = new Set(['approved', 'awaiting_registration', 'preparing', 'review_required', 'ready_to_register', 'submitting', 'unknown', 'registered', 'verification_due']);
 const BLOGS = new Set(['naver', 'tistory']);
-const localDay = date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+const SEOUL_OFFSET_MS = 9 * 60 * 60_000;
+const seoulDay = date => new Date(date.getTime() + SEOUL_OFFSET_MS).toISOString().slice(0, 10);
+const seoulSlot = (day, time) => new Date(`${day}T${time}:00+09:00`);
 const minutes = time => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
 const validSlot = time => /^([01]\d|2[0-3]):[0-5]0$/.test(time) && minutes(time) >= 420 && minutes(time) < 1380;
 export const dailyCap = channel => channel === 'naver' ? 3 : channel === 'tistory' ? 2 : 0;
@@ -29,7 +31,8 @@ export function planAutoSchedule(state, registry, settings, jobIds, now = new Da
   const assignments = [], warnings = [], counts = new Map();
   for (const job of selected) counts.set(job.accountId, (counts.get(job.accountId) || 0) + 1);
   for (const { job } of occupied) if (!jobIds.includes(job.id)) counts.set(job.accountId, (counts.get(job.accountId) || 0) + 1);
-  const horizon = new Date(now); horizon.setDate(horizon.getDate() + 30);
+  const horizon = new Date(now.getTime() + 30 * DAY);
+  const firstDay = seoulDay(now);
   for (const job of selected) {
     if (overrides[job.id]) continue;
     const account = accounts.get(job.accountId);
@@ -44,16 +47,17 @@ export function planAutoSchedule(state, registry, settings, jobIds, now = new Da
     const slots = accountSlots(settings, account).slice(0, Math.min(desired, cap));
     let chosen = null;
     for (let day = 0; day <= 30 && !chosen; day++) {
-      const date = new Date(now); date.setHours(0, 0, 0, 0); date.setDate(date.getDate() + day);
-      const sameDay = occupied.filter(entry => entry.job.accountId === job.accountId && localDay(entry.at) === localDay(date));
+      const date = new Date(`${firstDay}T00:00:00+09:00`); date.setUTCDate(date.getUTCDate() + day);
+      const dayKey = seoulDay(date);
+      const sameDay = occupied.filter(entry => entry.job.accountId === job.accountId && seoulDay(entry.at) === dayKey);
       if (sameDay.length >= cap) continue;
-      const campaignSameDay = occupied.some(entry => entry.job.campaignId === job.campaignId && entry.job.id !== job.id && localDay(entry.at) === localDay(date));
+      const campaignSameDay = occupied.some(entry => entry.job.campaignId === job.campaignId && entry.job.id !== job.id && seoulDay(entry.at) === dayKey);
       const candidates = campaignSameDay ? accountSlots(settings, account) : slots;
       for (const slot of [...candidates].sort()) {
-        const at = new Date(date); const [hour, minute] = slot.split(':').map(Number); at.setHours(hour, minute, 0, 0);
+        const at = seoulSlot(dayKey, slot);
         if (at.getTime() <= now.getTime() + 10 * 60_000 || at > horizon) continue;
         if (occupied.some(entry => entry.job.accountId === job.accountId && Math.abs(entry.at - at) < 3 * 60 * 60_000)) continue;
-        if (occupied.some(entry => entry.job.campaignId === job.campaignId && entry.job.id !== job.id && localDay(entry.at) === localDay(at) && entry.at.getTime() === at.getTime())) continue;
+        if (occupied.some(entry => entry.job.campaignId === job.campaignId && entry.job.id !== job.id && seoulDay(entry.at) === dayKey && entry.at.getTime() === at.getTime())) continue;
         chosen = at; break;
       }
     }

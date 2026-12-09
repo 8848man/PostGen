@@ -38,6 +38,14 @@ try {
   await page.goto(launch);
   await page.getByRole('button', { name: '원본 상세', exact: true }).click();
   await page.locator('#channel-jobs .channel-pick').nth(1).waitFor();
+  let stateReads = 0;
+  const countState = request => { if (request.url().includes('/api/state')) stateReads++; };
+  page.on('request', countState);
+  await page.locator('#channel-jobs .channel-pick > input').first().check();
+  await page.getByText('전체 선택 (1/2)').waitFor();
+  await page.locator('#channel-jobs .channel-pick > input').first().uncheck();
+  page.off('request', countState);
+  assert.equal(stateReads, 0, 'channel selection does not reload server state');
   assert.match(await page.locator('#campaigns .campaign-card small').first().textContent(), /^2개 채널 글/);
   await page.getByRole('button', { name: '설정', exact: true }).click();
   await page.locator('#recommended-setup-open').getByText(/권장 설정 \d\/5/).waitFor();

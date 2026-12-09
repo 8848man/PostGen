@@ -67,7 +67,17 @@ function withFileLock(file, action) {
       break;
     } catch (error) {
       if (error.code !== 'EEXIST') throw error;
-      try { if (Date.now() - fs.statSync(lockPath).mtimeMs > FILE_LOCK_STALE_MS) fs.unlinkSync(lockPath); }
+      try {
+        if (Date.now() - fs.statSync(lockPath).mtimeMs > FILE_LOCK_STALE_MS) {
+          const owner = Number(fs.readFileSync(lockPath, 'utf8'));
+          let running = false;
+          if (Number.isSafeInteger(owner) && owner > 0) {
+            try { process.kill(owner, 0); running = true; }
+            catch (probeError) { if (probeError.code !== 'ESRCH') running = true; }
+          }
+          if (!running) fs.unlinkSync(lockPath);
+        }
+      }
       catch (statError) { if (statError.code !== 'ENOENT') throw statError; }
       if (Date.now() >= deadline) throw new Error('State is busy; retry');
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);

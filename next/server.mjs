@@ -460,7 +460,9 @@ server.listen(0, '127.0.0.1', () => {
       for (const job of statusState().jobs.filter(item => ['awaiting_registration','unknown','verification_due'].includes(item.status))) {
         if (notified.has(job.id)) continue;
         notified.add(job.id);
-        spawn('powershell.exe', ['-NoProfile','-WindowStyle','Hidden','-File',path.join(path.dirname(fileURLToPath(import.meta.url)),'notify.ps1'),'-Title','PostGen 예약 준비','-Body',`${job.accountHandle}: 글을 준비할 시간입니다. 클릭해 검토하세요.`,'-Url',`${origin}/#token=${token}`], { windowsHide: true, detached: true, stdio: 'ignore' }).unref();
+        const notification = spawn('powershell.exe', ['-NoProfile','-WindowStyle','Hidden','-File',path.join(path.dirname(fileURLToPath(import.meta.url)),'notify.ps1'),'-Title','PostGen 예약 준비','-Body',`${job.accountHandle}: 글을 준비할 시간입니다. 클릭해 검토하세요.`], { windowsHide: true, detached: true, stdio: ['pipe','ignore','ignore'] });
+        notification.stdin.end(`${origin}/#token=${token}\n`);
+        notification.unref();
       }
     } catch { /* The UI will show due work on the next refresh. */ }
   }, 60_000).unref();

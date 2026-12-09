@@ -1,9 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { withMcpServer, readConnectedSource, prepareWithMcp, registerScheduledWithMcp } from '../next/mcp-client.mjs';
+import { withMcpServer, readConnectedSource, prepareWithMcp, registerScheduledWithMcp, toolFingerprint } from '../next/mcp-client.mjs';
 
 const command = { command: process.execPath, args: [path.resolve('tests/fixtures/mcp-echo.mjs')] };
+test('MCP approval changes when command or arguments change', () => {
+  const tools = [{ name: 'read_document', inputSchema: { type: 'object' } }];
+  const approved = toolFingerprint(tools, command);
+  assert.notEqual(approved, toolFingerprint(tools, { ...command, command: 'other' }));
+  assert.notEqual(approved, toolFingerprint(tools, { ...command, args: [...command.args, '--other'] }));
+});
 test('MCP tool list approval gates source reads and draft preparation', async () => {
   const fingerprint = await withMcpServer(command, client => client.fingerprint);
   const config = { ...command, approvedFingerprint: fingerprint };
