@@ -15,7 +15,12 @@ test('explicit Codex executable path keeps precedence', () => {
 
 test('Codex text generation disables local tools and starts with prompt-only input', () => {
   const args = codexTextArgs('next/draft.schema.json');
-  for (const flag of ['features.shell_tool=false', 'features.multi_agent=false', 'include_apply_patch_tool=false', 'features.view_image_tool=false', 'web_search="disabled"']) assert.ok(args.includes(flag), flag);
+  const disabled = args.flatMap((arg, index) => arg === '--disable' ? [args[index + 1]] : []);
+  assert.deepEqual(disabled, ['shell_tool', 'unified_exec', 'code_mode', 'code_mode_host', 'multi_agent', 'view_image', 'image_generation', 'apps', 'plugins']);
+  assert.ok(args.includes('web_search="disabled"'));
+  assert.ok(!args.includes('include_apply_patch_tool=false'));
+  assert.ok(!args.includes('features.view_image_tool=false'));
+  assert.deepEqual(args.slice(args.indexOf('--sandbox'), args.indexOf('--sandbox') + 2), ['--sandbox', 'read-only']);
   assert.equal(args.at(-1), '-');
   assert.ok(args.includes('--ignore-user-config'));
 });
