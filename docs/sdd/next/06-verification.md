@@ -34,3 +34,9 @@
 자동 배정(N-034)은 N 경계 3·4·9·10, 기존 예약 고정, 계정별 하루 상한, 3시간 간격, 조용한 시간, 30일 한도, 같은 캠페인의 채널 시각 분리, 티스토리 첫 예약 확인, SNS 제외, 미리보기와 되돌리기를 합성 자료로 검증한다. 실제 플랫폼의 최대 예약 기간과 하루 제한은 별도 계정 검증 전까지 미확인으로 둔다.
 
 합성 자료로 Core 계약·계정 격리·상태 전이를 먼저 시험한다. 호스트·모델·MCP·브라우저 기능은 실제 연결 환경에서 단계별로 검증하고 그 전에는 구현 완료로 표시하지 않는다. 공개 발행 시험은 대상 계정·콘텐츠·공개 범위를 정해 사용자 승인 후 수행한다.
+
+## 2026-12-09 설치 Codex CLI 확인
+
+- Windows 설치본 `codex-cli 0.167.0-alpha.4.1`에서 PostGen의 글 호출 플래그(`skill/postgen/scripts/codex-client.mjs`)로 `exec`를 실행했다. 읽기 전용 샌드박스, 임시 세션, 사용자 설정 제외, shell·multi-agent·web search 제한을 전달한 호출은 응답을 완료했다. 각 도구의 실제 차단 여부를 이 호출만으로 판정하지는 않았다.
+- 같은 실행에서 CLI는 `features.view_image_tool=false`와 `include_apply_patch_tool=false`를 **인식하지 못해 무시한다**고 두 번 보고했다. `next/host-image.mjs`의 이미지 호출도 `include_apply_patch_tool=false`를 무시한다고 보고했다. 따라서 이 두 설정에 의존한 로컬 도구 차단은 검증되지 않았다. CLI 버전에 맞는 차단 방법을 확인하고 회귀 검증해야 한다.
+- 같은 설치본의 `gpt-6-sol`에서 이미지 도구로 흰 배경의 파란 원 PNG 1개를 생성했다. `thread.started`·`turn.completed`와 스키마에 맞는 `generatedPath`·`toolAvailable: true`를 받았고, 이번 thread의 `~/.codex/generated_images/` 아래 PNG 파일(1,069,213바이트)을 열어 장면을 확인했다. 이 실험은 CLI 단독 호출이며 PostGen 화면의 이미지 후보 저장·승인·발행 흐름 검증은 아니다.
