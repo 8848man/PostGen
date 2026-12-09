@@ -172,7 +172,32 @@ async function publishChecked(jobs) {
 function rememberSelection() { const params = new URLSearchParams({ token }); if (selectedJobId) params.set('job', selectedJobId); history.replaceState(null, '', `#${params}`); }
 const statusLabels = { selected: '원본 등록', draft: '초안 검토', approved: '승인됨', awaiting_registration: '예약 준비', preparing: '편집기 준비', review_required: '변경 재검토', ready_to_register: '등록 대기', submitting: '예약 등록 중', registered: '예약 등록됨', verification_due: '공개 확인 필요', published: '발행 확인됨', unknown: '등록 결과 불명확', expired: '예약 만료', cancelled: '취소됨', failed: '실패' };
 const hasDraftStandard = job => !!(job.draft?.standard?.set && /^[0-9a-f]{64}$/.test(job.draft.standard.sha256 || ''));
-const displayStatus = job => job.status === 'published' && job.publication?.source === 'manual' ? '수동 발행 완료' : job.status === 'published' && job.publication?.source === 'implicit' ? '발행 완료 (예약 시각 경과)' :job.status === 'draft' && !hasDraftStandard(job) ? '지침 적용 확인 필요' : statusLabels[job.status] || job.status;
+const displayStatus = job => job.status === 'published' && job.publication?.source === 'manual' ? '수동 발행 표시' : job.status === 'published' && job.publication?.source === 'implicit' ? '추정 발행 (공개 확인 필요)' :job.status === 'draft' && !hasDraftStandard(job) ? '지침 적용 확인 필요' : statusLabels[job.status] || '상태 확인 필요';
+const confirmedPublished = job => job.status === 'published' && job.publication?.source !== 'implicit';
+function inputDialog(title, fields, note = '') {
+  return new Promise(resolve => {
+    const dialog = document.createElement('dialog'); dialog.className = 'input-dialog'; dialog.setAttribute('aria-label', title);
+    const form = document.createElement('form'); form.method = 'dialog';
+    const heading = document.createElement('h2'); heading.textContent = title; form.append(heading);
+    if (note) { const help = document.createElement('p'); help.textContent = note; form.append(help); }
+    const controls = {};
+    for (const field of fields) {
+      const label = document.createElement('label'); label.textContent = field.label;
+      const control = field.options ? document.createElement('select') : document.createElement(field.multiline ? 'textarea' : 'input');
+      if (!field.options && !field.multiline) control.type = field.type || 'text';
+      control.name = field.name; control.required = !!field.required;
+      if (field.options) for (const [value, caption] of field.options) { const option = document.createElement('option'); option.value = value; option.textContent = caption; control.append(option); }
+      control.value = field.value ?? ''; if (field.multiline) control.rows = field.rows || 6;
+      label.append(control); form.append(label); controls[field.name] = control;
+    }
+    const actions = document.createElement('div'); actions.className = 'dialog-actions';
+    const cancel = document.createElement('button'); cancel.type = 'button'; cancel.textContent = '취소'; cancel.onclick = () => dialog.close('cancel');
+    const submit = document.createElement('button'); submit.type = 'submit'; submit.textContent = '확인'; actions.append(cancel, submit); form.append(actions);
+    form.onsubmit = event => { event.preventDefault(); const values = Object.fromEntries(Object.entries(controls).map(([name, control]) => [name, control.value])); dialog.close('submit'); resolve(values); };
+    dialog.addEventListener('close', () => { dialog.remove(); if (dialog.returnValue !== 'submit') resolve(null); }, { once: true });
+    dialog.append(form); document.body.append(dialog); dialog.showModal(); controls[fields[0]?.name]?.focus();
+  });
+}
 function usageText(entries) {
   const unique = [...new Map(entries.map(entry => [entry.id, entry])).values()];
   if (!unique.length) return '호스트 호출 기록 없음';
@@ -279,16 +304,17 @@ function writtenAt(job) {
 }
 function campaignCard(key, allJobs) {
   const group = allJobs.filter(jobOn);
-  const published = group.filter(job => job.status === 'published').length;
+  const published = group.filter(confirmedPublished).length;
+  const estimated = group.filter(job => job.status === 'published' && job.publication?.source === 'implicit').length;
   const scheduled = group.filter(job => scheduledStatuses.includes(job.status)).length;
-  const stage = !group.length ? '' : published === group.length ? 'complete' : published + scheduled === group.length ? 'scheduled' : published || scheduled ? 'in-progress' : '';
-  const stageLabel = !group.length ? '○ 켜진 채널 글 없음' : { complete: '✓ 모든 채널 발행 완료', scheduled: published ? '⏱ 남은 채널 예약 발행 등록됨' : '⏱ 예약 발행 등록됨', 'in-progress': published ? '◐ 일부 채널 발행 완료' : '◔ 일부 채널 예약 등록됨', '': '○ 발행 완료 전' }[stage];
+  const stage = !group.length ? '' : published === group.length ? 'complete' : published + scheduled === group.length ? 'scheduled' : published || scheduled || estimated ? 'in-progress' : '';
+  const stageLabel = !group.length ? '○ 켜진 채널 글 없음' : { complete: '✓ 모든 채널 발행 확인됨', scheduled: published ? '⏱ 남은 채널 예약 발행 등록됨' : '⏱ 예약 발행 등록됨', 'in-progress': published ? '◐ 일부 채널 발행 확인됨' : estimated ? '◔ 공개 확인 대기' : '◔ 일부 채널 예약 등록됨', '': '○ 발행 완료 전' }[stage];
   const item = document.createElement('button'); item.type = 'button'; item.className = `pick-card campaign-card ${stage} ${key === selectedCampaignId ? 'selected' : ''}`;
   const source = allJobs[0].sources[0];
   const off = allJobs.length - group.length;
   const title = document.createElement('strong'); title.textContent = excerpt(source?.text || allJobs[0].draft?.title || '원본 사본 만료', 55);
   const meta = document.createElement('small'); meta.textContent = `${group.length}개 채널 글${off ? ` (꺼진 채널 ${off}개 제외)` : ''} · 원문 ${new Date(writtenAt(allJobs[0])).toLocaleDateString('ko-KR')} · ${allJobs[0].sources.length}개 출처`;
-  const progress = document.createElement('span'); progress.className = 'campaign-progress'; progress.textContent = `${stageLabel}${scheduled ? ` · 예약 ${scheduled}` : ''} · 발행 ${published}/${group.length}`;
+  const progress = document.createElement('span'); progress.className = 'campaign-progress'; progress.textContent = `${stageLabel}${scheduled ? ` · 예약 ${scheduled}` : ''} · 확인된 발행 ${published}/${group.length}${estimated ? ` · 추정 발행 ${estimated}` : ''}`;
   item.append(title, meta, progress); item.onclick = () => { selectedCampaignId = key; selectedJobId = null; refresh().catch(error => say(error.message)); };
   return item;
 }
@@ -359,7 +385,7 @@ async function importManualImage(job, image) {
   if (request) {
     try { await navigator.clipboard.writeText(request.text); say('요청서를 클립보드에 복사했습니다.'); } catch {}
   }
-  const filePath = prompt(`${guide}\n\n생성한 PNG/JPEG/WebP 파일의 절대 경로를 입력하세요.`);
+  const filePath = (await inputDialog('직접 만든 이미지 연결', [{ name: 'path', label: 'PNG/JPEG/WebP 파일의 절대 경로', required: true }], guide))?.path;
   if (!filePath) return;
   if (!confirm('이미지를 직접 열어 내용과 시각 품질을 확인했습니까?')) return;
   const result = await api('/api/images/import', { jobId: job.id, imageId: image.id, path: filePath, reviewed: true });
@@ -379,7 +405,7 @@ async function submitJob(event) {
       if (!form.sourceToolName.trim()) return say('연결 문서 도구 이름을 입력하세요.');
       sources.push({ type: 'connected', connectorId: form.connectorId, toolName: form.sourceToolName, args: JSON.parse(form.sourceToolArgs), ref: `${form.connectorId}:${form.sourceToolName}` });
     }
-    await api('/api/job', { accountIds, audience: form.audience, model: form.model, projectName: form.projectName, sources });
+    await api('/api/job', { accountIds, audience: form.audience, model: form.model, imageProvider: form.imageProvider, projectName: form.projectName, sources });
     event.target.reset();
     await refresh();
   } catch (error) { say(error.message); }
@@ -469,7 +495,7 @@ async function refresh() {
   for (const account of cache.registry.accounts) { const option = document.createElement('option'); option.value = account.id; option.textContent = `${account.channel} / ${account.handle}`; sampleAccountSelect.append(option); }
   for (const account of cache.registry.accounts) { const option = document.createElement('option'); option.value = account.id; option.textContent = `${account.channel} / ${account.handle}`; assetAccountSelect.append(option); }
   const samples = document.querySelector('#samples'); samples.replaceChildren();
-  for (const sample of cache.registry.samples) { const row = document.createElement('p'); const account = cache.registry.accounts.find(item => item.id === sample.accountId); row.append(`${account?.handle || '?'} · ${sample.sourceType} · ${sample.status} `); if (sample.status === 'proposed') row.append(button('규칙 검토·승인', async () => { const raw = prompt('규칙 JSON 배열을 검토하고 수정하세요', JSON.stringify(sample.rules, null, 2)); if (raw) await api('/api/sample/approve', { sampleId: sample.id, rules: JSON.parse(raw) }); })); if (sample.status === 'approved' && account?.defaultSampleId !== sample.id) row.append(button('대표 샘플로 지정', async () => api('/api/sample/default', { accountId: sample.accountId, sampleId: sample.id }))); samples.append(row); }
+  for (const sample of cache.registry.samples) { const row = document.createElement('p'); const account = cache.registry.accounts.find(item => item.id === sample.accountId); row.append(`${account?.handle || '?'} · ${sample.sourceType} · ${sample.status === 'proposed' ? '검토 대기' : sample.status === 'approved' ? '승인됨' : '상태 확인 필요'} `); if (sample.status === 'proposed') row.append(button('규칙 검토·승인', async () => { const input = await inputDialog('샘플 규칙 검토', [{ name: 'rules', label: '규칙 JSON 배열', value: JSON.stringify(sample.rules, null, 2), multiline: true, required: true, rows: 12 }]); if (input) await api('/api/sample/approve', { sampleId: sample.id, rules: JSON.parse(input.rules) }); })); if (sample.status === 'approved' && account?.defaultSampleId !== sample.id) row.append(button('대표 샘플로 지정', async () => api('/api/sample/default', { accountId: sample.accountId, sampleId: sample.id }))); samples.append(row); }
   const connectors = document.querySelector('#connectors'); connectors.replaceChildren();
   const sourceConnectors = document.querySelector('#source-connectors'); sourceConnectors.replaceChildren(); const none = document.createElement('option'); none.value = ''; none.textContent = '선택 안 함'; sourceConnectors.append(none);
   for (const server of cache.connectors.servers) { const row = document.createElement('p'); row.append(`${server.name} · ${server.approvedFingerprint ? '허용됨' : '미승인'} `); row.append(button('도구 확인·허용', async () => { const result = await api('/api/connector/inspect', { id: server.id }); const list = result.tools.map(tool => `${tool.name}: ${tool.description || ''}`).join('\n'); if (confirm(`${server.name}의 도구를 서버 단위로 허용할까요?\n${list}`)) await api('/api/connector/approve', { id: server.id, fingerprint: result.fingerprint }); })); connectors.append(row); }
@@ -512,20 +538,20 @@ async function refresh() {
   if (group.length) channelJobs.append(channelBulkBar(group));
   for (const job of group) channelJobs.append(channelPick(job));
   if (!group.length) { const empty = document.createElement('p'); empty.className = 'empty'; empty.textContent = '원본을 선택하면 계정별 글이 여기에 표시됩니다.'; channelJobs.append(empty); }
-  const jobs = document.querySelector('#jobs'); jobs.replaceChildren();
+  const jobs = document.querySelector('#jobs'); const advancedOpen = jobs.querySelector('.advanced-actions')?.open; jobs.replaceChildren();
   if (!selectedJobId) { const empty = document.createElement('p'); empty.className = 'empty'; empty.textContent = '왼쪽에서 원본을 선택하세요.'; jobs.append(empty); }
   for (const job of cache.state.jobs.filter(item => item.id === selectedJobId)) {
     const article = document.createElement('article'); article.className = 'job';
     const account = cache.registry.accounts.find(item => item.id === job.accountId);
     const title = document.createElement('h3'); title.textContent = job.draft?.title || '새 글 작업'; article.append(title);
-    const meta = document.createElement('small'); meta.textContent = `${account?.channel || '?'} / ${account?.handle || '?'} · ${job.status} · 글 ${job.model} / 이미지 ${job.imageProvider || 'manual'} · ${job.audience}`; article.append(meta);
+    const meta = document.createElement('small'); meta.textContent = `${channelLabels[account?.channel] || '채널'} / ${account?.handle || '?'} · ${displayStatus(job)} · 글 ${job.model === 'claude' ? 'Claude Code' : 'Codex'} / 이미지 ${job.imageProvider === 'codex' ? 'Codex' : '직접 생성·연결'} · ${job.audience}`; article.append(meta);
     const usage = document.createElement('p'); usage.textContent = `이 글: ${usageText(job.modelUsage || [])} · 묶음: ${usageText(group.flatMap(item => item.modelUsage || []))}`; article.append(usage);
     const outcome = document.createElement('div'); outcome.className = 'outcome';
     const outcomeTitle = document.createElement('strong'); outcomeTitle.textContent = '예상 결과와 현재 상태'; outcome.append(outcomeTitle);
     const outcomeText = document.createElement('p'); outcomeText.textContent = job.status === 'published' && job.publication?.source === 'manual' ? `${channelLabels[account?.channel] || account?.channel || '채널'} / ${job.accountHandle}에 “${job.draft?.title || '제목 미정'}” 글을 사용자가 직접 올린 것으로 표시했습니다. 플랫폼 자동 확인은 하지 않았습니다.` : `${channelLabels[account?.channel] || account?.channel || '채널'} / ${job.accountHandle}에 “${job.draft?.title || '제목 미정'}” 글을 ${job.schedule?.at ? new Date(job.schedule.at).toLocaleString('ko-KR') : '승인 후 지정할 시각'}에 예약합니다. 현재: ${displayStatus(job)}.`; outcome.append(outcomeText);
     if (job.status === 'draft' && !hasDraftStandard(job)) { const notice = document.createElement('p'); notice.textContent = '지침 적용 기록이 없습니다. 발행 시 별도 확인을 요청합니다.'; outcome.append(notice); }
     if (['draft','approved'].includes(job.status) && job.draft?.lengthCheck?.below) { const length = job.draft.lengthCheck; const notice = document.createElement('p'); notice.className = 'length-warning'; notice.textContent = `분량 부족: 본문 ${length.count.toLocaleString('ko-KR')}자${length.excludeSpaces ? '(공백 제외)' : ''} · 표준 하한 ${length.min.toLocaleString('ko-KR')}자 (${length.rule}). 개선 요청으로 다시 생성하거나 본문을 보강하세요.`; outcome.append(notice); }
-    if (job.status === 'published' && job.publication?.source === 'implicit') { const implicit = document.createElement('p'); implicit.textContent = `예약 시각(${new Date(job.schedule.at).toLocaleString('ko-KR')})이 지나 발행 완료로 처리했습니다. 실제로 올라가지 않았다면 “발행 안 됨으로 되돌리기”를 누르세요.`; outcome.append(implicit); }
+    if (job.status === 'published' && job.publication?.source === 'implicit') { const implicit = document.createElement('p'); implicit.textContent = `예약 시각(${new Date(job.schedule.at).toLocaleString('ko-KR')})이 지났습니다. 공개 URL을 확인하기 전까지 추정 발행으로 집계합니다. 실제로 올라가지 않았다면 “발행 안 됨으로 되돌리기”를 누르세요.`; outcome.append(implicit); }
     if (job.automationError && !['published','registered'].includes(job.status)) { const failure = document.createElement('p'); failure.className = 'automation-error'; failure.textContent = `마지막 자동 입력 중단 (${new Date(job.automationError.at).toLocaleString('ko-KR')}${job.automationError.stage ? ` · 단계: ${job.automationError.stage}` : ''}): ${job.automationError.message}`; outcome.append(failure); }
     if (job.registration) { const registration = document.createElement('p'); registration.textContent = `플랫폼 예약: ${job.registration.verified ? '확인됨' : '확인 불가'} · ${job.registration.remoteId || job.registration.reservationUrl || '영수증 없음'}`; outcome.append(registration); }
     if (job.publication?.postUrl) { const link = document.createElement('a'); link.href = job.publication.postUrl; link.target = '_blank'; link.rel = 'noopener noreferrer'; link.textContent = `공개 글 확인: ${job.publication.postUrl}`; outcome.append(link); }
@@ -636,7 +662,15 @@ async function refresh() {
       article.append(imageReview);
     }
     if (job.draft) { const body = document.createElement('pre'); body.textContent = job.draft.body; article.append(body); }
-    if (job.draft?.evaluation) { const scores = document.createElement('pre'); scores.textContent = JSON.stringify(job.draft.evaluation, null, 2); article.append(scores); }
+    if (job.draft?.evaluation) {
+      const evaluation = job.draft.evaluation, scores = document.createElement('section'); scores.className = 'evaluation';
+      const heading = document.createElement('h4'); heading.textContent = '초안 평가'; scores.append(heading);
+      for (const rule of evaluation.ruleScores || []) { const row = document.createElement('p'); row.textContent = `스타일 ${rule.key}: ${rule.score}/5 · ${rule.reason}`; scores.append(row); }
+      for (const check of evaluation.standardChecks || []) { const row = document.createElement('p'); row.textContent = `${check.passed ? '✓' : '확인 필요'} ${check.item}: ${check.reason}`; scores.append(row); }
+      for (const warning of evaluation.warnings || []) { const row = document.createElement('p'); row.textContent = `주의: ${typeof warning === 'string' ? warning : warning.message || warning.text || '세부 내용 확인 필요'}`; scores.append(row); }
+      if (!(evaluation.ruleScores?.length || evaluation.standardChecks?.length || evaluation.warnings?.length)) { const row = document.createElement('p'); row.textContent = '표시할 평가 항목이 없습니다.'; scores.append(row); }
+      article.append(scores);
+    }
     if (job.draft && ['draft','approved'].includes(job.status)) {
       const panel = document.createElement('section'); panel.className = 'publish-panel';
       const title = document.createElement('h4'); title.textContent = '발행'; panel.append(title);
@@ -663,16 +697,16 @@ async function refresh() {
       row.append(button('작성 창 다시 채우기', async () => { await api('/api/publication/republish', { jobId: job.id, platformChecked: false }); await api('/api/start', { jobId: job.id }); await preparedBrowser(job.id, await api('/api/prepare-browser', { jobId: job.id })); }));
       panel.append(row); article.append(panel);
     }
-    const advanced = document.createElement('details'); advanced.className = 'advanced-actions';
+    const advanced = document.createElement('details'); advanced.className = 'advanced-actions'; advanced.open = !!advancedOpen;
     const advancedLabel = document.createElement('summary'); advancedLabel.textContent = '글·이미지 편집 옵션'; advanced.append(advancedLabel);
     const actions = document.createElement('div'); actions.className = 'actions'; advanced.append(actions); article.append(advanced);
-    if (['draft','approved'].includes(job.status) && hasDraftStandard(job)) for (const [decision, label] of [['improvement_requested','개선'], ['rejected','반려']]) actions.append(button(label, async () => { const note = prompt(`${label} 사유를 입력하세요. 작업에 기록됩니다.`); if (!note?.trim()) return; await api('/api/draft/review', { jobId: job.id, decision, note: note.trim() }); }));
+    if (['draft','approved'].includes(job.status) && hasDraftStandard(job)) for (const [decision, label] of [['improvement_requested','개선'], ['rejected','반려']]) actions.append(button(label, async () => { const input = await inputDialog(`${label} 사유`, [{ name: 'note', label: '작업에 기록할 사유', multiline: true, required: true }]); if (!input?.note.trim()) return; await api('/api/draft/review', { jobId: job.id, decision, note: input.note.trim() }); }));
     if (cache.state.retentionTrash?.some(entry => entry.jobId === job.id && Date.parse(entry.purgeAt) > Date.now())) actions.append(button('원본·기획 복원 (14일)', async () => api('/api/retention/restore', { jobId: job.id })));
     if (['selected','draft'].includes(job.status)) { const sharedPlan = group.length > 1 && !job.plan; const calls = sharedPlan ? 2 : 1; actions.append(button(sharedPlan ? '초안 생성 (공통 기획+작성 2회)' : '초안 생성 (기획·작성 1회)', async () => { say(`생성 중입니다. 호스트 ${calls}회 응답을 기다려 주세요.`); const generated = await api('/api/generate', { jobId: job.id, provider: job.model }); if (generated.usage?.text) say(`초안 생성 완료 · ${generated.usage.text.replace(/\n/g, ' · ')}`, 60_000); })); }
     if (job.status === 'draft' && hasDraftStandard(job)) actions.append(button('별도 모델 평가 (호스트 1회)', async () => { say('평가 중입니다. 호스트 응답을 기다려 주세요.'); const evaluated = await api('/api/evaluate', { jobId: job.id, provider: job.model }); if (evaluated.usage?.text) say(`평가 완료 · ${evaluated.usage.text.replace(/\n/g, ' · ')}`, 60_000); }));
-    if (job.status === 'draft') actions.append(button('초안 수정', async () => { const { lock } = await api('/api/draft/lock', { jobId: job.id }); try { const title = prompt('제목', job.draft.title); if (title === null) return; const tagsText = prompt('추천 태그 (쉼표로 구분, 최대 5개)', (job.draft.tags || []).join(', ')); if (tagsText === null) return; const tags = tagsText.split(',').map(tag => tag.trim()).filter(Boolean); const body = prompt('본문', job.draft.body); if (body === null) return; if (title && body) await api('/api/draft', { jobId: job.id, draft: { ...job.draft, title, tags, body }, lockToken: lock.token, expectedDraftRevision: lock.draftRevision }); } finally { await api('/api/draft/unlock', { jobId: job.id, token: lock.token }); } }));
+    if (job.status === 'draft') actions.append(button('초안 수정', async () => { const { lock } = await api('/api/draft/lock', { jobId: job.id }); try { const input = await inputDialog('초안 수정', [{ name: 'title', label: '제목', value: job.draft.title, required: true }, { name: 'tags', label: '추천 태그 (쉼표로 구분, 최대 5개)', value: (job.draft.tags || []).join(', ') }, { name: 'body', label: '본문', value: job.draft.body, multiline: true, rows: 16, required: true }]); if (!input) return; const tags = input.tags.split(',').map(tag => tag.trim()).filter(Boolean); await api('/api/draft', { jobId: job.id, draft: { ...job.draft, title: input.title, tags, body: input.body }, lockToken: lock.token, expectedDraftRevision: lock.draftRevision }); } finally { await api('/api/draft/unlock', { jobId: job.id, token: lock.token }); } }));
     if (job.status === 'draft' && job.draft.images.length && job.imageProvider !== 'codex') actions.append(button('Codex 이미지 생성 사용', async () => api('/api/images/provider', { jobId: job.id, provider: 'codex' })));
-    if (job.status === 'draft' && job.draft.images.length && !job.draft.imagePlanApproved) actions.append(button('이미지 제안 승인', async () => { const assets = (cache.registry.assets || []).filter(asset => asset.accountId === job.accountId); const choices = assets.map(asset => `${asset.id}: ${asset.kind} / ${asset.features}`).join('\n'); const assetId = prompt(`사용할 자산 ID를 입력하세요. 비우면 자산 없이 생성합니다.\n${choices}`, '') || null; await api('/api/images/approve-plan', { jobId: job.id, assetId }); }));
+    if (job.status === 'draft' && job.draft.images.length && !job.draft.imagePlanApproved) actions.append(button('이미지 제안 승인', async () => { const assets = (cache.registry.assets || []).filter(asset => asset.accountId === job.accountId); const input = await inputDialog('이미지 제안 승인', [{ name: 'assetId', label: '사용할 자산', options: [['', '자산 없이 생성'], ...assets.map(asset => [asset.id, `${asset.kind} / ${asset.features}`])] }]); if (!input) return; await api('/api/images/approve-plan', { jobId: job.id, assetId: input.assetId || null }); }));
     if (job.status === 'draft' && job.draft.imagePlanApproved && job.imageProvider === 'codex' && job.draft.images.some(image => !image.generatedPath && !image.pendingPath)) actions.append(button('남은 이미지 후보 모두 생성', async () => { const remaining = job.draft.images.filter(image => !image.generatedPath && !image.pendingPath); if (!confirm(`${remaining.length}개 이미지 후보를 순서대로 생성합니까? 생성된 후보는 이 화면에서 확인한 뒤 연결합니다.`)) return; let completed = 0; for (const image of remaining) { say(`이미지 생성 중 ${completed + 1}/${remaining.length}: ${image.description.slice(0, 35)}`, 300_000); try { await api('/api/images/generate', { jobId: job.id, imageId: image.id }); completed++; await refresh(); } catch (error) { say(`${completed}개 생성 후 중단: ${error.message}`, 60_000); return; } } say(`${completed}개 이미지 후보를 생성했습니다. 미리 본 뒤 각각 확인·연결하세요.`, 60_000); }));
     if (job.status === 'draft' && job.draft.imagePlanApproved) for (const image of job.draft.images) {
       if (image.generationHistory?.length) { const tokens = image.generationHistory.reduce((sum, entry) => sum + [entry.usage, entry.checkUsage].filter(usage => usage?.known).reduce((callSum, usage) => callSum + (usage.totalTokens ?? usage.inputTokens + usage.outputTokens), 0), 0); actions.append(document.createTextNode(`이미지 생성 ${image.generationHistory.length}회 · 확인된 텍스트 토큰 ${tokens} · 이미지 자체 사용량 확인 불가 `)); }
@@ -680,19 +714,19 @@ async function refresh() {
       if (!image.generatedPath && !image.pendingPath) actions.append(button(`직접 만든 이미지 연결: ${image.description.slice(0,20)}`, () => importManualImage(job, image)));
     }
     if (['awaiting_registration','due'].includes(job.status)) actions.append(button('플랫폼 예약 등록 재개', async () => { await api('/api/start', { jobId: job.id }); await preparedBrowser(job.id, await api('/api/prepare-browser', { jobId: job.id })); }));
-    if (job.status === 'preparing' && !(account?.channel === 'naver' && job.draft.tags?.length)) actions.append(button('MCP 초안 입력', async () => { const available = cache.connectors.servers.filter(item => item.approvedFingerprint); const connectorId = prompt(`허용된 서버 ID를 선택하세요:\n${available.map(item => `${item.id}: ${item.name}`).join('\n')}`); const toolName = connectorId && prompt('초안 입력 도구 이름'); if (connectorId && toolName) { const result = await api('/api/prepare-mcp', { jobId: job.id, connectorId, toolName }); say(JSON.stringify(result.result).slice(0,300)); } }));
+    if (job.status === 'preparing' && !(account?.channel === 'naver' && job.draft.tags?.length)) actions.append(button('MCP 초안 입력', async () => { const available = cache.connectors.servers.filter(item => item.approvedFingerprint); const input = await inputDialog('MCP 초안 입력', [{ name: 'connectorId', label: '허용된 서버', options: available.map(item => [item.id, item.name]), required: true }, { name: 'toolName', label: '초안 입력 도구 이름', required: true }]); if (input) { const result = await api('/api/prepare-mcp', { jobId: job.id, ...input }); say(result.result?.verified ? '초안 입력 확인됨' : 'MCP 응답을 확인하세요.'); } }));
     if (job.status === 'preparing') actions.append(button('로그인 후 재개', async () => { const sessionId = sessionStorage.getItem(`editor:${job.id}`); if (!sessionId) return say('편집기 세션이 없어 다시 열어야 합니다.'); await preparedBrowser(job.id, await api('/api/prepare-browser/resume', { jobId: job.id, sessionId })); }));
     if (job.status === 'preparing') actions.append(button('편집기 다시 열기', async () => {
       sessionStorage.removeItem(`editor:${job.id}`);
       await preparedBrowser(job.id, await api('/api/prepare-browser', { jobId: job.id }));
     }));
-    if (job.status === 'preparing') actions.append(button('수동 편집기 검수 기록', async () => { const editorUrl = prompt('실제 편집기 URL'), visibleAccount = prompt('화면에 보이는 계정명', job.accountHandle), title = prompt('실제 편집기 제목'), body = prompt('실제 편집기 본문'); const uploadedImages = job.draft.images.length ? prompt('화면에서 업로드와 위치를 확인한 이미지 ID를 쉼표로 구분해 입력', '')?.split(',').map(s => s.trim()) || [] : []; if (editorUrl && visibleAccount && title && body) await api('/api/review', { jobId: job.id, editor: { editorUrl, visibleAccount, title, body, uploadedImages } }); }));
-    if (job.status === 'expired') actions.append(button('재검토 후 재예약', async () => { const at = prompt('새 예약 시각 (ISO 8601)'); if (at && confirm('사실·링크를 다시 확인하고 이 계정의 글을 재승인합니까?')) await api('/api/reschedule', { jobId: job.id, at, factsAndLinksReviewed: true }); }));
+    if (job.status === 'preparing') actions.append(button('수동 편집기 검수 기록', async () => { const input = await inputDialog('수동 편집기 검수 기록', [{ name: 'editorUrl', label: '실제 편집기 URL', type: 'url', required: true }, { name: 'visibleAccount', label: '화면에 보이는 계정명', value: job.accountHandle, required: true }, { name: 'title', label: '실제 편집기 제목', required: true }, { name: 'body', label: '실제 편집기 본문', multiline: true, rows: 12, required: true }, { name: 'uploadedImages', label: '업로드와 위치를 확인한 이미지 ID (쉼표로 구분)' }]); if (input) await api('/api/review', { jobId: job.id, editor: { ...input, uploadedImages: input.uploadedImages.split(',').map(id => id.trim()).filter(Boolean) } }); }));
+    if (job.status === 'expired') actions.append(button('재검토 후 재예약', async () => { const input = await inputDialog('재예약 시각', [{ name: 'at', label: '새 예약 시각', type: 'datetime-local', value: initialPublishTime(job), required: true }]); if (input && confirm('사실·링크를 다시 확인하고 이 계정의 글을 재승인합니까?')) await api('/api/reschedule', { jobId: job.id, at: new Date(input.at).toISOString(), factsAndLinksReviewed: true }); }));
     if (job.status === 'review_required') actions.append(button('편집기 변경 재검토·승인', async () => { if (!confirm('편집기에서 달라진 제목·본문의 사실 주장과 링크를 다시 확인하고, 이 계정의 수정본을 승인합니까?')) return; await api('/api/review-changes', { jobId: job.id, factsAndLinksReviewed: true }); const sessionId = sessionStorage.getItem(`editor:${job.id}`); if (sessionId) await registerBrowser(job.id, sessionId); }));
     if (job.status === 'ready_to_register') actions.append(button('승인된 예약 등록 실행', async () => { const sessionId = sessionStorage.getItem(`editor:${job.id}`); if (!sessionId) return say('편집기 세션이 없습니다. 서버를 재시작했다면 예약 등록을 수동으로 확인해야 합니다.'); await registerBrowser(job.id, sessionId); }));
-    if (job.status === 'ready_to_register' && !(account?.channel === 'naver' && job.draft.tags?.length) && cache.connectors.servers.some(item => item.approvedFingerprint)) actions.append(button('승인된 MCP 예약 도구로 등록', async () => { const available = cache.connectors.servers.filter(item => item.approvedFingerprint); const connectorId = prompt(`예약 도구가 있는 서버 ID:\n${available.map(item => `${item.id}: ${item.name}`).join('\n')}`); const toolName = connectorId && prompt('예약 등록 도구 이름 (schedule/reserve)'); if (!connectorId || !toolName) return; const output = await api('/api/registration/mcp', { jobId: job.id, connectorId, toolName }); say(output.result.verified ? 'MCP 예약 등록 확인' : `예약 결과 불명확: ${output.result.reason}`); }));
+    if (job.status === 'ready_to_register' && !(account?.channel === 'naver' && job.draft.tags?.length) && cache.connectors.servers.some(item => item.approvedFingerprint)) actions.append(button('승인된 MCP 예약 도구로 등록', async () => { const available = cache.connectors.servers.filter(item => item.approvedFingerprint); const input = await inputDialog('MCP 예약 등록', [{ name: 'connectorId', label: '예약 도구가 있는 서버', options: available.map(item => [item.id, item.name]), required: true }, { name: 'toolName', label: '예약 등록 도구 이름 (schedule/reserve)', required: true }]); if (!input) return; const output = await api('/api/registration/mcp', { jobId: job.id, ...input }); say(output.result.verified ? 'MCP 예약 등록 확인' : `예약 결과 불명확: ${output.result.reason}`); }));
     if (job.status === 'published' && job.publication?.source === 'implicit') actions.append(button('발행 안 됨으로 되돌리기', async () => { if (!confirm('플랫폼에서 이 글이 실제로 발행되지 않았습니까? 공개 확인 필요 상태로 되돌립니다.')) return; await api('/api/publication/implicit/undo', { jobId: job.id }); }));
-    if (job.status === 'verification_due' || job.status === 'published' && job.publication?.source === 'implicit') actions.append(button('공개 URL 확인·기록', async () => { const postUrl = prompt('플랫폼에서 공개된 글의 URL'); if (!postUrl) return; const finalTitle = prompt('공개된 제목', job.editor?.title || job.draft.title), finalBody = prompt('공개된 본문', job.editor?.body || job.draft.body); if (finalTitle && finalBody) await api('/api/publication', { jobId: job.id, publication: { postUrl, finalTitle, finalBody, source: 'user', finalTextSource: 'user', changedClaimsReviewed: finalBody === job.editor?.body || confirm('변경된 사실 주장을 검토했습니까?') } }); }));
+    if (job.status === 'verification_due' || job.status === 'published' && job.publication?.source === 'implicit') actions.append(button('공개 URL 확인·기록', async () => { const input = await inputDialog('공개 글 확인', [{ name: 'postUrl', label: '플랫폼에서 공개된 글의 URL', type: 'url', required: true }, { name: 'finalTitle', label: '공개된 제목', value: job.editor?.title || job.draft.title, required: true }, { name: 'finalBody', label: '공개된 본문', value: job.editor?.body || job.draft.body, multiline: true, rows: 12, required: true }]); if (input) await api('/api/publication', { jobId: job.id, publication: { ...input, source: 'user', finalTextSource: 'user', changedClaimsReviewed: input.finalBody === job.editor?.body || confirm('변경된 사실 주장을 검토했습니까?') } }); }));
     if (job.status === 'unknown' && ['naver', 'tistory'].includes(account?.channel)) actions.append(button(`${account.channel === 'naver' ? '네이버 예약 목록' : '티스토리 글 관리 목록'}에서 다시 확인`, async () => { const output = await api('/api/registration/recheck', { jobId: job.id }); say(output.result.verified ? '예약 목록에서 확인해 등록됨으로 기록했습니다.' : `등록으로 확인하지 못했습니다: ${output.result.reason}`); }));
     if (['submitting','unknown'].includes(job.status)) article.append(document.createTextNode(' 예약 등록 결과가 불명확합니다. 플랫폼의 예약 목록에서 중복 등록 여부를 먼저 확인하세요. 자동 재시도하지 않습니다.'));
     jobs.append(article);
@@ -819,4 +853,8 @@ refreshActivity();
 document.querySelector('#login-recheck').onclick = () => checkPostingLogins();
 // After logging in from a badge the user comes back to this tab; re-check then, at most every 15 seconds.
 window.addEventListener('focus', () => { if (Date.now() - loginCheckedAt > 15_000) checkPostingLogins(); });
-setInterval(() => refresh().catch(error => say(error.message)), 60_000);
+setInterval(() => {
+  const editing = document.activeElement?.matches('input, textarea, select, [contenteditable="true"]');
+  if (editing || document.querySelector('dialog[open]') || document.querySelector('.management[open]')) return;
+  refresh().catch(error => say(error.message));
+}, 60_000);

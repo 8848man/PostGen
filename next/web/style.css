@@ -61,6 +61,12 @@ main { max-width: 1800px; margin: auto; padding: 0 32px 80px; }
 .channel-publish-time { color: #175c84; font-weight: 700; }
 .publish-time-dialog { width: min(560px, calc(100vw - 32px)); max-height: 85vh; overflow-y: auto; padding: 22px; border: 1px solid #aebed2; border-radius: 14px; }
 .publish-time-dialog::backdrop { background: rgba(14, 30, 48, .55); }
+.input-dialog { width: min(680px, calc(100vw - 32px)); max-height: 85vh; overflow-y: auto; padding: 22px; border: 1px solid #aebed2; border-radius: 12px; }
+.input-dialog::backdrop { background: rgba(14, 30, 48, .55); }
+.input-dialog form { display: grid; gap: 12px; }
+.input-dialog h2 { margin: 0; }
+.input-dialog label { display: grid; gap: 5px; }
+.input-dialog input, .input-dialog select, .input-dialog textarea { width: 100%; box-sizing: border-box; }
 .publish-time-dialog h2 { margin: 0 0 16px; }
 .publish-time-dialog h3 { margin: 22px 0 12px; }
 .publish-time-batch { display: flex; align-items: center; gap: 8px; font-weight: 800; }
