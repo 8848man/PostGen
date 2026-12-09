@@ -26,6 +26,7 @@ import { codexModelOptions } from './codex-models.mjs';
 import { generateJobDraft } from './draft-job.mjs';
 import { isSocialChannel, SOCIAL_CHANNELS } from '../skill/postgen/scripts/channel-rules.mjs';
 import { averageImageMs, recordImageDuration } from './image-timing.mjs';
+import { recommendedSetup } from './recommended-setup.mjs';
 
 const webRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), 'web');
 const token = crypto.randomBytes(24).toString('base64url');
@@ -147,6 +148,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.headers['x-postgen-token'] !== token) return json(res, 403, { error: 'Unauthorized' });
     if (req.method === 'GET' && url.pathname === '/api/state') return json(res, 200, { state: statusState(), registry: loadRegistry(), connectors: loadConnectors(), settings: loadSettings(), codexModels: codexModelOptions(loadSettings().codexImageModel), postingAccounts: postingAccounts() });
+    if (req.method === 'GET' && url.pathname === '/api/recommended-setup') return json(res, 200, await recommendedSetup(loadConnectors()));
     if (req.method === 'GET' && url.pathname === '/api/discover') return json(res, 200, discover(url.searchParams.get('workspace') || process.cwd(), { query: url.searchParams.get('query') || '' }));
     if (req.method === 'GET' && url.pathname === '/api/activity') return json(res, 200, { activities: activity.list(), averageImageMs: averageImageMs() });
     if (req.method !== 'POST' || req.headers.origin !== origin) return json(res, 404, { error: 'Not found' });

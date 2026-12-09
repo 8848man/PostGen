@@ -23,6 +23,8 @@ try {
   }
   const settings = await api('/api/settings', { retentionMonths: 2, maxImageGenerations: 2, autoImageCheck: true, backgroundNotifications: false });
   if (settings.settings.retentionMonths !== 2 || (await api('/api/state')).settings.maxImageGenerations !== 2) throw new Error('Settings were not persisted');
+  const setup = await api('/api/recommended-setup');
+  if (setup.total !== 5 || setup.ready !== setup.items.filter(item => item.ready).length || !setup.items.some(item => item.id === 'assets')) throw new Error('Recommended setup summary is inconsistent');
   const account = (await api('/api/account', { channel: 'naver', handle: 'smoke', defaultGoal: 'explain' })).registry.accounts[0];
   const state = (await api('/api/job', { accountIds: [account.id], audience: 'reader', model: 'codex', sources: [{ type: 'text', text: 'selected source' }] })).state;
   if (state.jobs.length !== 1 || state.jobs[0].accountId !== account.id) throw new Error('Job was not created');

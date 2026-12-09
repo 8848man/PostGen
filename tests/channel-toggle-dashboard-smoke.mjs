@@ -38,6 +38,14 @@ try {
   await page.goto(launch);
   await page.locator('#channel-jobs .channel-pick').nth(1).waitFor();
   assert.match(await page.locator('#campaigns .campaign-card small').first().textContent(), /^2개 채널 글/);
+  await page.locator('#recommended-setup-open').getByText(/권장 설정 \d\/5/).waitFor();
+  await page.locator('#recommended-setup-open').click();
+  const setupDialog = page.getByRole('dialog', { name: '권장 설정' });
+  assert.equal(await setupDialog.locator('.setup-item').count(), 5);
+  assert.match(await setupDialog.textContent(), /필수 · 해당 기능을 쓸 때/);
+  assert.match(await setupDialog.textContent(), /선택 · 있으면 편리함/);
+  assert.match(await setupDialog.textContent(), /Assets Manager.*CLI/);
+  await setupDialog.getByRole('button', { name: '닫기' }).click();
 
   // Turn Tistory off in the dialog.
   await page.getByRole('button', { name: '채널 설정' }).click();
