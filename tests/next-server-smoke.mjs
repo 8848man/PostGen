@@ -61,6 +61,11 @@ try {
   const stored = JSON.parse(fs.readFileSync(jobsFile, 'utf8'));
   stored.jobs[0].createdAt = '2026-01-01T00:00:00Z';
   fs.writeFileSync(jobsFile, JSON.stringify(stored));
+  const writeLock = `${jobsFile}.write.lock`;
+  fs.writeFileSync(writeLock, 'busy');
+  const readOnly = await api('/api/state');
+  if (readOnly.state.revision !== stored.revision || !readOnly.warnings?.[0]?.includes('State maintenance could not be saved')) throw new Error('State read did not survive a maintenance write failure');
+  fs.unlinkSync(writeLock);
   const pruned = (await api('/api/state')).state;
   if (pruned.jobs[0].sources[0].text !== null || pruned.retentionTrash.length !== 1) throw new Error('Expired source was not moved to retention trash');
   const restored = (await api('/api/retention/restore', { jobId })).state;

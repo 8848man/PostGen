@@ -58,10 +58,18 @@ function mutateRegistry(fn) {
   saveRegistry(next, current.revision);
   return next;
 }
-function statusState(recoverInterrupted = false) {
+function statusState(recoverInterrupted = false, warnings = null) {
   const current = loadState(), due = refreshDue(current, new Date(), { recoverInterrupted });
   const pruned = archiveStaleCampaigns(pruneOldSources(due, loadSettings().retentionMonths));
-  if (pruned.revision !== current.revision) { pruned.revision = current.revision + 1; saveState(pruned, current.revision); }
+  if (pruned.revision !== current.revision) {
+    pruned.revision = current.revision + 1;
+    try { saveState(pruned, current.revision); }
+    catch (error) {
+      if (!warnings) throw error;
+      warnings.push(`State maintenance could not be saved: ${error.message}`);
+      return current;
+    }
+  }
   return pruned;
 }
 // One Codex image for one suggestion: the standard's ImageGen request with its reference originals, then a candidate to review.
@@ -147,7 +155,11 @@ const server = http.createServer(async (req, res) => {
       res.end(fs.readFileSync(path.join(webRoot, file))); return;
     }
     if (req.headers['x-postgen-token'] !== token) return json(res, 403, { error: 'Unauthorized' });
-    if (req.method === 'GET' && url.pathname === '/api/state') return json(res, 200, { state: statusState(), registry: loadRegistry(), connectors: loadConnectors(), settings: loadSettings(), codexModels: codexModelOptions(loadSettings().codexImageModel), postingAccounts: postingAccounts() });
+    if (req.method === 'GET' && url.pathname === '/api/state') {
+      const warnings = [];
+      const state = statusState(false, warnings);
+      return json(res, 200, { state, warnings, registry: loadRegistry(), connectors: loadConnectors(), settings: loadSettings(), codexModels: codexModelOptions(loadSettings().codexImageModel), postingAccounts: postingAccounts() });
+    }
     if (req.method === 'GET' && url.pathname === '/api/recommended-setup') return json(res, 200, await recommendedSetup(loadConnectors()));
     if (req.method === 'GET' && url.pathname === '/api/discover') return json(res, 200, discover(url.searchParams.get('workspace') || process.cwd(), { query: url.searchParams.get('query') || '' }));
     if (req.method === 'GET' && url.pathname === '/api/activity') return json(res, 200, { activities: activity.list(), averageImageMs: averageImageMs() });
