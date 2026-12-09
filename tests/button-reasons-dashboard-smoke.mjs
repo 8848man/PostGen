@@ -71,8 +71,8 @@ try {
   assert.equal(publishRequests, 1);
 
   await openJob(ids[1]);
-  await page.getByRole('button', { name: '발행', exact: true }).click();
-  await page.getByRole('status').getByText('이미지 1장을 아직 만들지 않아 발행할 수 없습니다.', { exact: false }).waitFor();
+  assert.equal(await page.getByRole('button', { name: '발행', exact: true }).getAttribute('aria-disabled'), 'true');
+  await page.getByText('이미지 1장을 먼저 만들거나 제안에서 제외하세요.').waitFor();
   assert.equal(publishRequests, 1);
 
   await openJob(ids[2]);

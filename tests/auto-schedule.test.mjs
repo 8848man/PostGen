@@ -67,3 +67,9 @@ test('thirty-day limit leaves excess jobs for manual choice', () => {
   assert.match(result.warnings.at(-1).reason, /30일/);
   assert.ok(result.assignments.every(entry => { const date = new Date(entry.at); return date.getHours() >= 7 && date.getHours() < 23 && date.getMinutes() % 10 === 0; }));
 });
+
+test('automatic slots use the Seoul calendar across a UTC date boundary', () => {
+  const at = new Date('2026-12-08T16:00:00.000Z'); // 01:00 on December 9 in Seoul
+  const result = planAutoSchedule(state([draft('seoul')]), registry, settings, ['seoul'], at);
+  assert.equal(result.assignments[0].at, '2026-12-09T05:20:00.000Z');
+});

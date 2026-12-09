@@ -1,4 +1,6 @@
-param([string]$Title, [string]$Body, [string]$Url)
+param([string]$Title, [string]$Body)
+$Url = [Console]::In.ReadLine()
+if ($Url -notmatch '^http://127\.0\.0\.1:\d+/#token=[A-Za-z0-9_-]+$') { exit 1 }
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 $icon = New-Object System.Windows.Forms.NotifyIcon

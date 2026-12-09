@@ -2,7 +2,9 @@
 
 > **"작업 기록에서 글로, 출처를 잃지 않고"** — Codex·Claude Code와 나눈 작업 대화를 찾아 읽고, 주장마다 원문과 대조한 블로그 초안을 만드는 Codex Skill과 로컬 검토·예약 화면
 
-![검토 화면: 원본 선택 → 채널별 글 → 최종 검토의 3열 작업 공간](docs/images/review.png)
+![검토 화면의 이전 3열 구성](docs/images/review.png)
+
+현재 검토 화면은 **작업함 → 새 원본 → 원본 상세 → 초안 검토 → 발행 시각·예약 → 설정** 페이지로 나뉩니다. 위 이미지는 이전 화면 구성입니다.
 
 | 바로가기 | |
 |---|---|
@@ -97,7 +99,7 @@ npm install          # 브라우저 예약에 playwright-core가 필요
 npm run next
 ```
 
-Windows에서는 [start-postgen-review.cmd](start-postgen-review.cmd)를 실행하세요. 바탕화면에 `포스팅용 크롬` 바로가기가 있으면 그 브라우저로 검토 화면을 열고, 없어도 출력된 주소를 일반 브라우저에 붙여 넣어 검토할 수 있습니다. 자동 예약 등록에는 [포스팅용 크롬 연결 안내](next/README.md#포스팅용-크롬-연결-권장-디버깅-허용을-매번-묻지-않음)를 따르세요. 데이터 폴더는 `POSTGEN_DATA_DIR`로 바꿀 수 있습니다. 계정 등록은 `npm run accounts -- add-account naver <계정명> <기본목표>`, 목록은 `npm run accounts -- list`입니다.
+Windows에서는 [start-postgen-review.cmd](start-postgen-review.cmd)를 실행하세요. 바탕화면에 `포스팅용 크롬` 바로가기가 있으면 그 브라우저로 검토 화면을 열고, 없어도 출력된 주소를 일반 브라우저에 붙여 넣어 검토할 수 있습니다. 자동 예약 등록에는 [포스팅용 크롬 연결 안내](next/README.md#포스팅용-크롬-연결-권장-디버깅-허용을-매번-묻지-않음)를 따르세요. 데이터 폴더는 `POSTGEN_DATA_DIR`로 바꿀 수 있습니다. 계정 등록은 `npm run accounts -- add-account naver <계정명> <기본목표>`, 목록은 `npm run accounts -- list`입니다. 자동 배정 시각은 Asia/Seoul 기준입니다.
 
 ### 첫 실행 문제 해결
 

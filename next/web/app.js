@@ -43,6 +43,7 @@ function setupPages() {
   workspace.remove();
   const hero = document.querySelector('.hero');
   const heroActions = hero.querySelector('.hero-actions');
+  heroActions.append(document.querySelector('#activity-fab'));
   const create = document.createElement('button'); create.type = 'button'; create.className = 'hero-action primary'; create.textContent = '새 원본'; create.onclick = () => showPage('source'); heroActions.append(create);
   const inboxCreate = document.createElement('button'); inboxCreate.type = 'button'; inboxCreate.className = 'page-cta'; inboxCreate.textContent = '새 원본 등록'; inboxCreate.onclick = () => showPage('source'); pages.get('inbox').prepend(inboxCreate);
   showPage(currentPage);
@@ -223,7 +224,7 @@ async function publishChecked(jobs) {
 function rememberSelection() { const params = new URLSearchParams({ token }); if (selectedJobId) params.set('job', selectedJobId); params.set('page', currentPage); history.replaceState(null, '', `#${params}`); }
 const statusLabels = { selected: '원본 등록', draft: '초안 검토', approved: '승인됨', awaiting_registration: '예약 준비', preparing: '편집기 준비', review_required: '변경 재검토', ready_to_register: '등록 대기', submitting: '예약 등록 중', registered: '예약 등록됨', verification_due: '공개 확인 필요', published: '발행 확인됨', unknown: '등록 결과 불명확', expired: '예약 만료', cancelled: '취소됨', failed: '실패' };
 const hasDraftStandard = job => !!(job.draft?.standard?.set && /^[0-9a-f]{64}$/.test(job.draft.standard.sha256 || ''));
-const displayStatus = job => job.status === 'published' && job.publication?.source === 'manual' ? '수동 발행 표시' : job.status === 'published' && job.publication?.source === 'implicit' ? '추정 발행 (공개 확인 필요)' :job.status === 'draft' && !hasDraftStandard(job) ? '지침 적용 확인 필요' : statusLabels[job.status] || '상태 확인 필요';
+const displayStatus = job => job.status === 'published' && job.publication?.source === 'manual' ? '수동 발행 표시' : job.status === 'published' && job.publication?.source === 'implicit' ? '추정 발행 (공개 확인 필요)' :job.status === 'draft' && !hasDraftStandard(job) ? '표준 미검증' : statusLabels[job.status] || '상태 확인 필요';
 const confirmedPublished = job => job.status === 'published' && job.publication?.source !== 'implicit';
 function inputDialog(title, fields, note = '') {
   return new Promise(resolve => {
@@ -314,7 +315,7 @@ function confirmUnverifiedStandard() {
   return new Promise(resolve => {
     const dialog = document.createElement('dialog'); dialog.className = 'image-revision-dialog'; dialog.setAttribute('aria-label', '표준 확인');
     const form = document.createElement('form'); form.method = 'dialog';
-    const message = document.createElement('p'); message.textContent = '표준 확인이 안된 글입니다. 발행하시겠습니까?';
+    const message = document.createElement('p'); message.textContent = '표준 미검증 글입니다. 발행하시겠습니까?';
     const actions = document.createElement('div'); actions.className = 'image-revision-actions';
     const cancel = document.createElement('button'); cancel.type = 'submit'; cancel.value = 'cancel'; cancel.textContent = '취소';
     const publish = document.createElement('button'); publish.type = 'submit'; publish.value = 'publish'; publish.textContent = '발행';
@@ -363,7 +364,8 @@ function campaignCard(key, allJobs) {
   const item = document.createElement('button'); item.type = 'button'; item.className = `pick-card campaign-card ${stage} ${key === selectedCampaignId ? 'selected' : ''}`;
   const source = allJobs[0].sources[0];
   const off = allJobs.length - group.length;
-  const title = document.createElement('strong'); title.textContent = excerpt(source?.text || allJobs[0].draft?.title || '원본 사본 만료', 55);
+  const sourceTitle = (source?.text || '').split(/\r?\n/).find(line => line.trim())?.replace(/^\s*#{1,6}\s*/, '').trim();
+  const title = document.createElement('strong'); title.textContent = `${allJobs[0].projectName ? `${allJobs[0].projectName} · ` : ''}${excerpt(sourceTitle || allJobs[0].draft?.title || '원본 사본 만료', 55)}`;
   const meta = document.createElement('small'); meta.textContent = `${group.length}개 채널 글${off ? ` (꺼진 채널 ${off}개 제외)` : ''} · 원문 ${new Date(writtenAt(allJobs[0])).toLocaleDateString('ko-KR')} · ${allJobs[0].sources.length}개 출처`;
   const progress = document.createElement('span'); progress.className = 'campaign-progress'; progress.textContent = `${stageLabel}${scheduled ? ` · 예약 ${scheduled}` : ''} · 확인된 발행 ${published}/${group.length}${estimated ? ` · 추정 발행 ${estimated}` : ''}`;
   item.append(title, meta, progress); item.onclick = () => { selectedCampaignId = key; selectedJobId = null; showPage('detail'); refresh().catch(error => say(error.message)); };
@@ -386,7 +388,7 @@ function channelBulkBar(allJobs) {
   const all = document.createElement('label'); const allBox = document.createElement('input'); allBox.type = 'checkbox';
   allBox.disabled = !group.length;
   allBox.checked = group.length > 0 && group.every(job => checkedChannels.has(job.id)); allBox.indeterminate = !allBox.checked && group.some(job => checkedChannels.has(job.id));
-  allBox.onchange = () => { for (const job of group) allBox.checked ? checkedChannels.add(job.id) : checkedChannels.delete(job.id); refresh().catch(error => say(error.message)); };
+  allBox.onchange = () => { for (const job of group) allBox.checked ? checkedChannels.add(job.id) : checkedChannels.delete(job.id); renderChannelSelection(allJobs); };
   all.append(allBox, ` 전체 선택 (${checked().length}/${group.length})`);
   const generate = button('선택 채널 초안 생성', async () => {
     const targets = checked().filter(job => ['selected', 'draft'].includes(job.status));
@@ -409,11 +411,15 @@ function channelPick(job) {
   const wrap = document.createElement('div'); wrap.className = `channel-pick${on ? '' : ' channel-off'}`;
   const box = document.createElement('input'); box.type = 'checkbox'; box.checked = on && checkedChannels.has(job.id); box.disabled = !on; box.setAttribute('aria-label', `${channelName(job.id)} 선택`);
   if (!on) box.title = '채널 설정에서 꺼진 채널입니다';
-  box.onchange = () => { box.checked ? checkedChannels.add(job.id) : checkedChannels.delete(job.id); refresh().catch(error => say(error.message)); };
+  box.onchange = () => { box.checked ? checkedChannels.add(job.id) : checkedChannels.delete(job.id); renderChannelSelection(cache.state.jobs.filter(item => (item.campaignId || item.id) === selectedCampaignId)); };
   const card = channelCard(job);
   if (!on) { const badge = document.createElement('span'); badge.className = 'channel-off-badge'; badge.textContent = '꺼진 채널'; card.prepend(badge); }
   wrap.append(box, card);
   return wrap;
+}
+function renderChannelSelection(group) {
+  const list = document.querySelector('#channel-jobs');
+  list.replaceChildren(channelBulkBar(group), ...group.map(channelPick));
 }
 function channelCard(job) {
   const account = cache.registry.accounts.find(item => item.id === job.accountId);
@@ -602,8 +608,7 @@ async function refresh() {
   rememberSelection();
   const channelJobs = document.querySelector('#channel-jobs'); channelJobs.replaceChildren();
   for (const id of [...checkedChannels]) if (!group.some(job => job.id === id && jobOn(job))) checkedChannels.delete(id);
-  if (group.length) channelJobs.append(channelBulkBar(group));
-  for (const job of group) channelJobs.append(channelPick(job));
+  if (group.length) renderChannelSelection(group);
   if (!group.length) { const empty = document.createElement('p'); empty.className = 'empty'; empty.textContent = '원본을 선택하면 계정별 글이 여기에 표시됩니다.'; channelJobs.append(empty); }
   const jobs = document.querySelector('#jobs'); const advancedOpen = jobs.querySelector('.advanced-actions')?.open; jobs.replaceChildren();
   if (!selectedJobId) { const empty = document.createElement('p'); empty.className = 'empty'; empty.textContent = '왼쪽에서 원본을 선택하세요.'; jobs.append(empty); }
@@ -619,8 +624,8 @@ async function refresh() {
     const usage = document.createElement('p'); usage.textContent = `이 글: ${usageText(job.modelUsage || [])} · 묶음: ${usageText(group.flatMap(item => item.modelUsage || []))}`; article.append(usage);
     const outcome = document.createElement('div'); outcome.className = 'outcome';
     const outcomeTitle = document.createElement('strong'); outcomeTitle.textContent = '예상 결과와 현재 상태'; outcome.append(outcomeTitle);
-    const outcomeText = document.createElement('p'); outcomeText.textContent = job.status === 'published' && job.publication?.source === 'manual' ? `${channelLabels[account?.channel] || account?.channel || '채널'} / ${job.accountHandle}에 “${job.draft?.title || '제목 미정'}” 글을 사용자가 직접 올린 것으로 표시했습니다. 플랫폼 자동 확인은 하지 않았습니다.` : `${channelLabels[account?.channel] || account?.channel || '채널'} / ${job.accountHandle}에 “${job.draft?.title || '제목 미정'}” 글을 ${job.schedule?.at ? new Date(job.schedule.at).toLocaleString('ko-KR') : '승인 후 지정할 시각'}에 예약합니다. 현재: ${displayStatus(job)}.`; outcome.append(outcomeText);
-    if (job.status === 'draft' && !hasDraftStandard(job)) { const notice = document.createElement('p'); notice.textContent = '지침 적용 기록이 없습니다. 발행 시 별도 확인을 요청합니다.'; outcome.append(notice); }
+    const outcomeText = document.createElement('p'); outcomeText.textContent = job.status === 'published' && job.publication?.source === 'manual' ? `${channelLabels[account?.channel] || account?.channel || '채널'} / ${job.accountHandle}에 “${job.draft?.title || '제목 미정'}” 글을 사용자가 직접 올린 것으로 표시했습니다. 플랫폼 자동 확인은 하지 않았습니다.` : SOCIAL_CHANNELS.includes(account?.channel) ? `${channelLabels[account.channel]} / ${job.accountHandle} 작성 창에 글을 채우고, 게시 버튼은 직접 누릅니다. 현재: ${displayStatus(job)}.` : `${channelLabels[account?.channel] || account?.channel || '채널'} / ${job.accountHandle}에 “${job.draft?.title || '제목 미정'}” 글을 ${job.schedule?.at ? new Date(job.schedule.at).toLocaleString('ko-KR') : '승인 후 지정할 시각'}에 예약합니다. 현재: ${displayStatus(job)}.`; outcome.append(outcomeText);
+    if (job.status === 'draft' && !hasDraftStandard(job)) { const notice = document.createElement('p'); notice.textContent = '표준 미검증: 발행 시 별도 확인을 요청합니다.'; outcome.append(notice); }
     if (['draft','approved'].includes(job.status) && job.draft?.lengthCheck?.below) { const length = job.draft.lengthCheck; const notice = document.createElement('p'); notice.className = 'length-warning'; notice.textContent = `분량 부족: 본문 ${length.count.toLocaleString('ko-KR')}자${length.excludeSpaces ? '(공백 제외)' : ''} · 표준 하한 ${length.min.toLocaleString('ko-KR')}자 (${length.rule}). 개선 요청으로 다시 생성하거나 본문을 보강하세요.`; outcome.append(notice); }
     if (job.status === 'published' && job.publication?.source === 'implicit') { const implicit = document.createElement('p'); implicit.textContent = `예약 시각(${new Date(job.schedule.at).toLocaleString('ko-KR')})이 지났습니다. 공개 URL을 확인하기 전까지 추정 발행으로 집계합니다. 실제로 올라가지 않았다면 “발행 안 됨으로 되돌리기”를 누르세요.`; outcome.append(implicit); }
     if (job.automationError && !['published','registered'].includes(job.status)) { const failure = document.createElement('p'); failure.className = 'automation-error'; failure.textContent = `마지막 자동 입력 중단 (${new Date(job.automationError.at).toLocaleString('ko-KR')}${job.automationError.stage ? ` · 단계: ${job.automationError.stage}` : ''}): ${job.automationError.message}`; outcome.append(failure); }
@@ -630,10 +635,10 @@ async function refresh() {
     article.append(outcome);
     if (job.draft) { const tags = document.createElement('p'); tags.className = 'draft-tags'; tags.textContent = `추천 태그 (${(job.draft.tags || []).length}/5): ${(job.draft.tags || []).map(tag => `#${tag}`).join('  ') || '없음'}`; article.append(tags); }
     if (job.draft && (['draft','approved','awaiting_registration','preparing','review_required','ready_to_register','cancelled','expired','failed'].includes(job.status) || job.status === 'published' && job.publication?.source === 'manual')) {
-      const manual = document.createElement('div'); manual.className = 'manual-publication';
+      const manual = document.createElement('div'); manual.className = `manual-publication${job.status === 'draft' ? ' before-approval' : ''}`;
       const label = document.createElement('label'); const check = document.createElement('input'); check.type = 'checkbox'; check.checked = job.status === 'published'; label.append(check, ' 수동으로 발행함');
       const hint = document.createElement('small'); hint.textContent = '플랫폼에 직접 올렸다면 체크하세요. URL 없이 이 채널을 발행 완료로 표시합니다.';
-      check.onchange = async () => { try { await api(check.checked ? '/api/publication/manual' : '/api/publication/manual/undo', { jobId: job.id }); await refresh(); say(check.checked ? '수동 발행 완료로 표시했습니다.' : '수동 발행 표시를 해제했습니다.'); } catch (error) { check.checked = !check.checked; say(error.message); } };
+      check.onchange = async () => { const checked = check.checked; if (checked && !confirm(`${channelName(job.id)}의 글을 플랫폼에 직접 게시했습니까? PostGen은 실제 게시 여부를 자동 확인하지 않습니다.`)) { check.checked = false; return; } try { await api(checked ? '/api/publication/manual' : '/api/publication/manual/undo', { jobId: job.id }); await refresh(); say(checked ? '수동 발행 완료로 표시했습니다.' : '수동 발행 표시를 해제했습니다.'); } catch (error) { check.checked = !checked; say(error.message); } };
       manual.append(label, hint); article.append(manual);
     }
     if (job.status === 'draft') {
@@ -752,18 +757,19 @@ async function refresh() {
         const warning = document.createElement('div'); warning.className = 'conflict-warning';
         const heading = document.createElement('strong'); heading.textContent = '출처 충돌 확인 필요'; warning.append(heading);
         for (const item of conflicts) { const detail = document.createElement('p'); detail.textContent = item.message || item.reason || item.detail || '출처 내용이 서로 맞지 않습니다. 원본을 확인하세요.'; warning.append(detail); }
-        const label = document.createElement('label'); label.className = 'check-label'; const conflict = document.createElement('input'); conflict.type = 'checkbox'; conflict.checked = conflictChecks.has(job.id); conflict.onchange = () => { conflict.checked ? conflictChecks.add(job.id) : conflictChecks.delete(job.id); publish.classList.toggle('blocked-action', !conflict.checked); publish.setAttribute('aria-disabled', String(!conflict.checked)); }; label.append(conflict, ' 충돌 내용을 확인했습니다'); warning.append(label); panel.append(warning);
+        const label = document.createElement('label'); label.className = 'check-label'; const conflict = document.createElement('input'); conflict.type = 'checkbox'; conflict.checked = conflictChecks.has(job.id); conflict.onchange = () => { conflict.checked ? conflictChecks.add(job.id) : conflictChecks.delete(job.id); const blocked = !conflict.checked || missingImages(job) > 0; publish.classList.toggle('blocked-action', blocked); publish.setAttribute('aria-disabled', String(blocked)); }; label.append(conflict, ' 충돌 내용을 확인했습니다'); warning.append(label); panel.append(warning);
       }
       const row = document.createElement('div'); row.className = 'publish-row';
       const time = document.createElement('input'); time.type = 'datetime-local'; time.step = '600'; time.setAttribute('aria-label', '공개 시각'); time.value = scheduleInputs.get(job.id) || initialPublishTime(job); time.oninput = () => scheduleInputs.set(job.id, time.value);
       const missing = missingImages(job);
+      if (missing) { const blocker = document.createElement('p'); blocker.className = 'publish-blocker'; blocker.textContent = `이미지 ${missing}장을 먼저 만들거나 제안에서 제외하세요.`; panel.append(blocker); }
       const publish = button(social ? '작성 창 채우기' : '발행', async () => { if (!social && cache.settings.autoSchedule?.enabled) await publishChecked([job]); else await publishJob(job, time.value); }, () => conflicts.length && !conflictChecks.has(job.id) ? '출처 충돌 내용을 확인한 뒤 체크하세요.' : missing > 0 ? `이미지 ${missing}장을 아직 만들지 않아 발행할 수 없습니다. 이미지를 만들거나 제안을 제외하세요.` : null);
-      publish.classList.add('primary-action'); publish.classList.toggle('blocked-action', conflicts.length > 0 && !conflictChecks.has(job.id)); publish.setAttribute('aria-disabled', String(conflicts.length > 0 && !conflictChecks.has(job.id)));
+      publish.classList.add('primary-action'); publish.classList.toggle('blocked-action', missing > 0 || conflicts.length > 0 && !conflictChecks.has(job.id)); publish.setAttribute('aria-disabled', String(missing > 0 || conflicts.length > 0 && !conflictChecks.has(job.id)));
       if (!social) row.append(time);
       if (job.status === 'draft' && missing) row.append(button('이미지 만들기', async () => { await generateImagesFor([job.id]); }));
       row.append(publish); panel.append(row);
       if (job.plannedPublishMeta?.source === 'auto') panel.append(button('자동 배정 되돌리기', async () => { await api('/api/auto-schedule/undo', { batchId: job.plannedPublishMeta.batchId }); await refresh(); }));
-      const hint = document.createElement('p'); hint.textContent = missing ? `이미지 ${missing}장을 먼저 만드세요.` : !hasDraftStandard(job) ? '지침 적용 기록이 없어 발행 시 확인 다이얼로그가 열립니다.' : '이미지마다 승인할 필요 없이 발행 한 번으로 진행합니다.'; panel.append(hint);
+      const hint = document.createElement('p'); hint.textContent = missing ? '' : !hasDraftStandard(job) ? '표준 미검증: 발행 시 확인 대화상자가 열립니다.' : '이미지마다 승인할 필요 없이 발행 한 번으로 진행합니다.'; if (hint.textContent) panel.append(hint);
       article.append(panel);
     }
     if (SOCIAL_CHANNELS.includes(account?.channel) && job.status === 'ready_to_register') {
@@ -771,7 +777,7 @@ async function refresh() {
       const title = document.createElement('h4'); title.textContent = '직접 게시'; panel.append(title);
       const note = document.createElement('p'); note.textContent = `포스팅용 크롬의 ${channelLabels[account.channel]} 작성 창에 승인된 글${job.draft.images.length ? '과 이미지' : ''}를 채웠습니다. 내용${job.editor?.accountVerified === false ? '과 로그인한 계정' : ''}을 확인하고 게시 버튼을 직접 누른 뒤 아래 버튼을 눌러 주세요.`; panel.append(note);
       const row = document.createElement('div'); row.className = 'publish-row';
-      row.append(button('게시 완료 표시', async () => { await api('/api/publication/manual', { jobId: job.id }); say(`${channelName(job.id)} 게시 완료로 표시했습니다.`); }));
+      row.append(button('게시 완료 표시', async () => { if (!confirm(`${channelName(job.id)}의 글을 플랫폼에 직접 게시했습니까? PostGen은 실제 게시 여부를 자동 확인하지 않습니다.`)) return; await api('/api/publication/manual', { jobId: job.id }); say(`${channelName(job.id)} 게시 완료로 표시했습니다.`); }));
       row.append(button('작성 창 다시 채우기', async () => { await api('/api/publication/republish', { jobId: job.id, platformChecked: false }); await api('/api/start', { jobId: job.id }); await preparedBrowser(job.id, await api('/api/prepare-browser', { jobId: job.id })); }));
       panel.append(row); article.append(panel);
     }

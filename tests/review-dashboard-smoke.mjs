@@ -59,6 +59,7 @@ try {
   await page.locator('#jobs').getByText('티스토리 본문').waitFor();
   assert.match(await page.locator('#jobs').innerText(), /티스토리 본문/);
   assert.match(await page.locator('.length-warning').innerText(), /분량 부족: 본문 6자\(공백 제외\) · 표준 하한 3,000자/);
+  page.on('dialog', dialog => dialog.accept());
   await page.getByRole('checkbox', { name: '수동으로 발행함' }).check();
   await page.waitForFunction(() => document.querySelector('.campaign-progress')?.textContent.includes('1/2'));
   await page.getByRole('button', { name: '작업함', exact: true }).click();
@@ -68,7 +69,6 @@ try {
   await page.waitForFunction(() => document.querySelector('.campaign-progress')?.textContent.includes('0/2'));
   assert.match(await page.locator('.campaign-progress').innerText(), /0\/2/);
   await page.screenshot({ path: path.join(dir, 'review-dashboard.png'), fullPage: true });
-  page.on('dialog', dialog => dialog.accept());
   await page.getByText('글·이미지 편집 옵션').click();
   await page.getByRole('button', { name: '반려', exact: true }).click();
   await page.getByRole('dialog', { name: '반려 사유' }).getByLabel('작업에 기록할 사유').fill('출처 표현을 수정');
@@ -128,7 +128,7 @@ try {
   await page.getByText('두 출처의 날짜가 다릅니다.').waitFor();
   assert.equal(await page.locator('.publish-panel button[aria-disabled="true"]').count(), 1);
   await page.getByRole('checkbox', { name: '충돌 내용을 확인했습니다' }).check();
-  assert.equal(await page.locator('.publish-panel button[aria-disabled="true"]').count(), 0);
+  assert.equal(await page.locator('.publish-panel button[aria-disabled="true"]').count(), 1, 'missing image still blocks publication');
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, 'review fits at 1600px');
   await page.setViewportSize({ width: 1440, height: 900 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, 'review fits at 1440px');
