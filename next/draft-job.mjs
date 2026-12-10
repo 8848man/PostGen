@@ -25,9 +25,8 @@ export async function generateJobDraft(jobId, { provider, model } = {}, deps = {
   const registry = loadRegistry(), account = registry.accounts.find(item => item.id === job.accountId);
   if (!account) throw new Error('Account no longer exists');
   const sample = resolveAccount(registry, account.channel, account.handle).sample;
-  const modelOptions = { provider: provider || job.model, model };
+  const modelOptions = { provider: provider || job.textProvider || job.model, model };
   if (!['codex', 'claude'].includes(modelOptions.provider)) throw new Error('Direct API generation is disabled; use Codex or Claude Code');
-  if (!config.cli || !config.sets[account.channel]) throw new Error('Configure POSTGEN_ASSETS_CLI and an Assets Manager set before generating a reviewable draft');
   const usageEntries = [];
   const shared = current.jobs.filter(item => item.campaignId === job.campaignId).length > 1;
   if (shared && !job.plan) {

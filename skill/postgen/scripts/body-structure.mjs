@@ -37,7 +37,7 @@ export function headingLineIndexes(lines, headings) {
   const trimmed = lines.map(line => line.trim());
   const toc = tocLineIndexes(trimmed, headings);
   return headings.map(heading => {
-    const matches = trimmed.flatMap((line, index) => line === heading && !toc.has(index) ? [index] : []);
+    const matches = trimmed.flatMap((line, index) => (line === heading || line === `### ${heading}`) && !toc.has(index) ? [index] : []);
     return matches.length === 1 ? matches[0] : -1;
   });
 }
@@ -52,7 +52,7 @@ export function headingOccurrence(body, headings, heading) {
   const lines = String(body).replace(/\r\n/g, '\n').split('\n').map(line => line.trim()).filter(Boolean);
   const target = headingLineIndexes(lines, headings)[headings.indexOf(heading)];
   if (target === undefined || target < 0) return null;
-  return { index: lines.slice(0, target).filter(line => line === heading).length, total: lines.filter(line => line === heading).length };
+  return { index: lines.slice(0, target).filter(line => line === heading || line === `### ${heading}`).length, total: lines.filter(line => line === heading || line === `### ${heading}`).length };
 }
 
 // One block per non-empty body line, so block N is the paragraph an image's afterParagraph N refers to.
@@ -62,7 +62,7 @@ export function bodyBlocks(body, headings = []) {
   const toc = tocLineIndexes(lines, headings);
   const headingAt = new Set(headingLineIndexes(lines, headings).filter(index => index >= 0));
   return lines.map((line, index) => {
-    if (headingAt.has(index)) return block(SMALL_HEADING.test(line) ? 'h3' : 'h2', null, [{ text: line }]);
+    if (headingAt.has(index)) { const text = line.startsWith('### ') ? line.slice(4) : line; return block(SMALL_HEADING.test(text) ? 'h3' : 'h2', null, [{ text }]); }
     if (toc.has(index)) return block('li', 'toc', [{ text: stripBullet(line) }]);
     if (TOC_TITLE.test(line) && toc.has(index + 1)) return block('p', null, [{ text: line, bold: true }]);
     if (BULLET.test(line)) {

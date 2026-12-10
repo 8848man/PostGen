@@ -43,8 +43,11 @@ export async function generateHostImage({ request, referencePaths = [], scene, f
     'Do not try to move the generated file. Return JSON only: {"generatedPath":"absolute path returned by the image tool","toolAvailable":true}. If unavailable, return {"generatedPath":"","toolAvailable":false}.'
   ].join('\n\n');
   const args = ['exec', '--ignore-user-config', '--ephemeral', '--sandbox', 'read-only',
-    '--config', 'features.shell_tool=false', '--config', 'features.multi_agent=false',
-    '--config', 'include_apply_patch_tool=false', '--config', 'web_search="disabled"',
+    '--disable', 'shell_tool', '--disable', 'unified_exec',
+    '--disable', 'code_mode', '--disable', 'code_mode_host',
+    '--disable', 'multi_agent', '--disable', 'view_image',
+    '--disable', 'apps', '--disable', 'plugins',
+    '--config', 'web_search="disabled"',
     '--skip-git-repo-check', '--json', '--output-schema', schema];
   if (model) args.push('-m', model);
   for (const file of attachments) args.push('--image', file);

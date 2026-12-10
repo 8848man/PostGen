@@ -1,5 +1,18 @@
 # Data Contracts
 
+## 넘기기 서버 동작 (N-035)
+
+| 경로 | 입력 | 결과·상태 |
+| --- | --- | --- |
+| `POST /api/handoff/request` | `jobId`, 선택 `stage: evaluation` | 열린 글·평가 요청을 재사용하거나 생성한다. `request.id`, `stage`, 복사할 `prompt`, 출처 범위를 돌려준다. |
+| `POST /api/handoff/accept` | `requestId`, `text` | JSON 코드 블록 또는 초안 단계의 고정 제목 Markdown을 검사하고 기획·초안과 사용량 미확인 기록을 저장한다. 실패하면 요청은 열린 채로 둔다. |
+| `POST /api/handoff/cancel` | `requestId` | 열린 요청을 취소한다. |
+| `POST /api/handoff/image/request` | `jobId`, `imageId` | 승인된 이미지 제안의 요청서와 참조 그림 목록을 돌려준다. |
+| `POST /api/handoff/image/accept?requestId=…` | `image/png` 바이트 본문 | 15 MB 이하 PNG의 메타데이터를 제거해 관리 저장소에 미검수 후보로 넣는다. 사용자가 미리 보고 확인하기 전에는 글에 연결하지 않는다. |
+| `POST /api/text/provider`, `POST /api/images/provider` | `jobId`, `provider` | 초안 단계에서 제공자를 바꾼다. 열린 넘기기 요청은 취소하고 기존 초안은 유지한다. 이미지 제공자는 미검수 후보가 있을 때 바꿀 수 없다. |
+
+모든 경로는 로컬 서버 토큰과 동일 출처 검사를 사용한다. 글 요청은 작업의 초안 revision과 공통 기획을 고정하고 14일 뒤 만료한다. 이미지 요청은 초안 revision을 고정한다. `handoff` 사용량은 `known: false`, 이유 `handoff`로 기록한다. 기존 작업의 `model`은 `textProvider`가 없을 때 호환 값으로 읽는다.
+
 `GET /api/recommended-setup`은 인증된 로컬 화면에 `ready`, `total`, 항목별 `id`·`ready`를 반환한다. 점검은 설정·작업 상태를 저장하지 않는다. 포스팅용 Chrome은 로컬 디버깅 연결 응답, Codex·Claude Code는 실행 파일과 로그인 파일의 존재, Assets Manager는 설정된 CLI 파일, MCP는 등록 서버의 허용 기록을 확인한다. 파일과 허용 기록은 실제 로그인 유효성이나 도구 실행 성공을 보장하지 않으므로 화면에 그 한계를 알린다.
 
 모든 지속 객체는 `schemaVersion`, 안정적 ID, `revision`, 생성·수정 시각을 가진다. 시간은 ISO 8601 UTC로 저장하고 화면에서 사용자 시간대로 표시한다. 버전 변경은 명시적 마이그레이션을 요구한다. 실제 필드 이름과 검증 구현은 각 단계에서 이 문서에 맞춰 확정한다.
