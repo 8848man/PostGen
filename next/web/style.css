@@ -204,3 +204,7 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .activity-item.done .activity-bar span { background: #17663a; }
 .activity-bar-caption { font-variant-numeric: tabular-nums; }
 .activity-empty { color: #607087; font-size: 0.9em; }
+.handoff-card { margin: 1rem 0; padding: 1rem; border: 1px solid #b8cad9; border-radius: .75rem; background: #f5f9fc; }
+.handoff-card textarea { width: 100%; box-sizing: border-box; margin: .5rem 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.handoff-card [role="alert"] { color: #a32222; }
+.handoff-card .actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }

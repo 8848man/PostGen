@@ -14,8 +14,9 @@ test('drafts without applied standard require explicit confirmation for publicat
   const state = createJob(emptyState(), { accountId: 'a', audience: '독자', goal: '설명', sources: [source] });
   const id = state.jobs[0].id;
   const missing = saveDraft(state, id, { title: '제목', body: '본문', claims: [], images: [] });
-  assert.throws(() => reviewDraft(missing, id, 'rejected', '다시 작성'), /standard record is missing/);
-  assert.throws(() => approveDraft(missing, id), /standard record is missing/);
+  assert.equal(reviewDraft(missing, id, 'rejected', '다시 작성').jobs[0].review.decision, 'rejected');
+  assert.throws(() => approveDraft(missing, id), /표준 미검증/);
+  assert.equal(approveDraft(missing, id, { standardUnverifiedAcknowledged: true }).jobs[0].status, 'approved');
   const now = new Date('2026-11-18T00:00:00Z'), at = '2026-11-20T00:00:00Z';
   assert.throws(() => publishDraftReservation(missing, id, at, {}, now), /explicit publication confirmation/);
   const published = publishDraftReservation(missing, id, at, { standardUnverifiedAcknowledged: true }, now);

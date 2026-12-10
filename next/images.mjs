@@ -61,6 +61,39 @@ export async function importGeneratedImage(file) {
   await fs.writeFile(dest, bytes, { flag: 'wx', mode: 0o600 });
   return dest;
 }
+// The browser re-encodes dropped images through canvas. Keep only PNG image
+// chunks on the server as a second boundary, so EXIF/text metadata cannot be
+// smuggled through a direct request to the local endpoint.
+function pngCrc(bytes) {
+  let crc = 0xffffffff;
+  for (const byte of bytes) { crc ^= byte; for (let bit = 0; bit < 8; bit++) crc = crc & 1 ? (crc >>> 1) ^ 0xedb88320 : crc >>> 1; }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+export async function importHandoffPng(bytes) {
+  if (!Buffer.isBuffer(bytes) || bytes.length < 45 || bytes.length > 15_000_000 || !bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))) throw new Error('PNG 그림(15MB 이하)만 받습니다.');
+  const chunks = [bytes.subarray(0, 8)];
+  let position = 8, header = false, data = false, end = false;
+  while (position < bytes.length) {
+    if (position + 12 > bytes.length) throw new Error('PNG 파일이 손상됐습니다.');
+    const length = bytes.readUInt32BE(position);
+    const next = position + 12 + length;
+    if (next > bytes.length || length > 15_000_000) throw new Error('PNG 파일이 손상됐습니다.');
+    const type = bytes.toString('ascii', position + 4, position + 8);
+    if (pngCrc(bytes.subarray(position + 4, next - 4)) !== bytes.readUInt32BE(next - 4)) throw new Error('PNG 파일이 손상됐습니다.');
+    if (type === 'IHDR') { if (header || position !== 8 || length !== 13 || ![2, 6].includes(bytes[position + 17])) throw new Error('지원하지 않는 PNG 형식입니다.'); header = true; }
+    else if (type === 'IDAT') { if (!header || end) throw new Error('PNG 파일이 손상됐습니다.'); data = true; }
+    else if (type === 'IEND') { if (!header || !data || end || length !== 0 || next !== bytes.length) throw new Error('PNG 파일이 손상됐습니다.'); end = true; }
+    else if (type[0] === type[0].toUpperCase()) throw new Error('지원하지 않는 PNG 형식입니다.');
+    if (['IHDR', 'IDAT', 'IEND'].includes(type)) chunks.push(bytes.subarray(position, next));
+    position = next;
+  }
+  if (!end) throw new Error('PNG 파일이 손상됐습니다.');
+  const clean = Buffer.concat(chunks);
+  const dest = path.join(imageRoot(), `${crypto.randomUUID()}.png`);
+  await fs.mkdir(path.dirname(dest), { recursive: true, mode: 0o700 });
+  await fs.writeFile(dest, clean, { flag: 'wx', mode: 0o600 });
+  return dest;
+}
 export async function importAsset(file) {
   const canonical = await fs.realpath(path.resolve(file));
   const mime = allowed.get(path.extname(canonical).toLowerCase());

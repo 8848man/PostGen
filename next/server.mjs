@@ -9,12 +9,12 @@ import { postingUrlFor, validatePostingUrl, loginUrlFor, checkLoginStatus, openI
 import { createActivityLog, TRACKED_ROUTES } from './activity.mjs';
 import { discover } from '../skill/postgen/scripts/collect.mjs';
 import { collectSelected } from './sources.mjs';
-import { republishJob, createCampaign, recordModelUsage, setDraftEvaluation, loadState, saveState, acquireDraftLock, releaseDraftLock, setDraft, approveImagePlan, setImageProvider, setImagePosition, removeImageSuggestion, attachGeneratedImage, recordImageCandidate, recordReplacementCandidate, confirmImageCandidate, discardImageCandidate, acceptImageCheck, approveDraft, reviewDraft, publishDraftReservation, scheduleJob, rescheduleExpired, refreshDue, startPreparation, reviewPreparation, approveEditorChanges, beginScheduleSubmission, markScheduleUnknown, confirmPlatformSchedule, confirmUnknownSchedule, recordPublication, declineImplicitPublication, recordAutomationError, markManualPublication, unmarkManualPublication, cancelJob, retryPublication, pruneOldSources, restoreRetainedSources, archiveStaleCampaigns, setCampaignArchived } from './core.mjs';
+import { republishJob, createCampaign, recordModelUsage, setDraftEvaluation, loadState, saveState, acquireDraftLock, releaseDraftLock, setDraft, approveImagePlan, setTextProvider, setImageProvider, setImagePosition, removeImageSuggestion, attachGeneratedImage, recordImageCandidate, recordReplacementCandidate, confirmImageCandidate, discardImageCandidate, acceptImageCheck, approveDraft, reviewDraft, publishDraftReservation, scheduleJob, rescheduleExpired, refreshDue, startPreparation, reviewPreparation, approveEditorChanges, beginScheduleSubmission, markScheduleUnknown, confirmPlatformSchedule, confirmUnknownSchedule, recordPublication, declineImplicitPublication, recordAutomationError, markManualPublication, unmarkManualPublication, cancelJob, retryPublication, pruneOldSources, restoreRetainedSources, archiveStaleCampaigns, setCampaignArchived } from './core.mjs';
 import { evaluateDraft } from './evaluate.mjs';
 import { loadAssetsStandard, imageRequest, standardTask } from './assets-standard.mjs';
 import { normalizeUsage, summarizeUsage, describeUsage } from './usage.mjs';
 import { analyzeSample } from './sample-analysis.mjs';
-import { importAsset, importGeneratedImage, previewGeneratedImage, discardGeneratedImage } from './images.mjs';
+import { importAsset, importGeneratedImage, importHandoffPng, previewGeneratedImage, discardGeneratedImage } from './images.mjs';
 import { runImageAttempts } from './host-image-flow.mjs';
 import { loadConnectors, registerConnector, inspectConnector, approveConnector } from './connectors.mjs';
 import { readConnectedSource, prepareWithMcp, registerScheduledWithMcp, tagsNeedBrowser } from './mcp-client.mjs';
@@ -24,9 +24,12 @@ import { setPlannedPublishTime, undoAutoSchedule } from './core.mjs';
 import { planAutoSchedule } from './auto-schedule.mjs';
 import { codexModelOptions } from './codex-models.mjs';
 import { generateJobDraft } from './draft-job.mjs';
+import { prepareHandoffRequest, acceptHandoffResult, textProvider } from './provider-ports.mjs';
 import { isSocialChannel, SOCIAL_CHANNELS } from '../skill/postgen/scripts/channel-rules.mjs';
 import { averageImageMs, recordImageDuration } from './image-timing.mjs';
 import { recommendedSetup } from './recommended-setup.mjs';
+import { redactSensitiveText } from './redact.mjs';
+import { resolveCodexBinary } from '../skill/postgen/scripts/codex-client.mjs';
 
 const webRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), 'web');
 const token = crypto.randomBytes(24).toString('base64url');
@@ -39,6 +42,12 @@ function json(res, code, value) {
   if (res.activityId) { activity.finish(res.activityId, code >= 400 ? value?.error || `HTTP ${code}` : null); res.activityId = null; }
   res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' });
   res.end(JSON.stringify(value));
+}
+function providerAvailability() {
+  let codex = false;
+  try { codex = !!resolveCodexBinary(); } catch { /* Optional CLI. */ }
+  const claude = process.platform !== 'win32' || fs.existsSync(process.env.POSTGEN_CLAUDE_BIN || path.join(process.env.APPDATA || '', 'npm', 'node_modules', '@anthropic-ai', 'claude-code', 'bin', 'claude.exe'));
+  return { handoff: true, codex, claude };
 }
 async function inputJson(req) {
   let bytes = 0; const chunks = [];
@@ -158,12 +167,35 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && url.pathname === '/api/state') {
       const warnings = [];
       const state = statusState(false, warnings);
-      return json(res, 200, { state, warnings, registry: loadRegistry(), connectors: loadConnectors(), settings: loadSettings(), codexModels: codexModelOptions(loadSettings().codexImageModel), postingAccounts: postingAccounts() });
+      return json(res, 200, { state, warnings, registry: loadRegistry(), connectors: loadConnectors(), settings: loadSettings(), codexModels: codexModelOptions(loadSettings().codexImageModel), providers: providerAvailability(), postingAccounts: postingAccounts() });
     }
     if (req.method === 'GET' && url.pathname === '/api/recommended-setup') return json(res, 200, await recommendedSetup(loadConnectors()));
     if (req.method === 'GET' && url.pathname === '/api/discover') return json(res, 200, discover(url.searchParams.get('workspace') || process.cwd(), { query: url.searchParams.get('query') || '' }));
     if (req.method === 'GET' && url.pathname === '/api/activity') return json(res, 200, { activities: activity.list(), averageImageMs: averageImageMs() });
     if (req.method !== 'POST' || req.headers.origin !== origin) return json(res, 404, { error: 'Not found' });
+    if (url.pathname === '/api/handoff/image/accept') {
+      if (req.headers['content-type'] !== 'image/png') throw new Error('PNG 그림만 받습니다.');
+      const requestId = url.searchParams.get('requestId');
+      const before = loadState();
+      const job = before.jobs.find(item => Object.values(item.imageRequests || {}).some(request => request.id === requestId));
+      const request = job && Object.values(job.imageRequests || {}).find(item => item.id === requestId);
+      const image = job?.draft?.images.find(item => item.id === request?.imageId);
+      if (!request || request.status !== 'open' || Date.parse(request.expiresAt) <= Date.now() || job.status !== 'draft' || job.imageProvider !== 'handoff' || !job.draft.imagePlanApproved || !image || image.pendingPath || image.generatedPath || request.draftRevision !== job.draft.revision) throw new Error('이미지 요청이 바뀌었습니다. 다시 복사해 주세요.');
+      let size = 0; const chunks = [];
+      for await (const chunk of req) { size += chunk.length; if (size > 15_000_000) throw new Error('그림은 15MB 이하여야 합니다.'); chunks.push(chunk); }
+      const storedPath = await importHandoffPng(Buffer.concat(chunks));
+      let state;
+      try { state = mutateState(current => {
+        const currentJob = current.jobs.find(item => item.id === job.id);
+        const currentRequest = currentJob?.imageRequests?.[request.imageId];
+        if (currentRequest?.id !== request.id || currentRequest.status !== 'open' || currentJob.draft.revision !== request.draftRevision) throw new Error('이미지 요청이 바뀌었습니다.');
+        const next = recordImageCandidate(current, job.id, request.imageId, storedPath, [{ usage: { ...normalizeUsage('handoff', null), reason: 'handoff' }, imageUsage: { known: false, reason: 'handoff' }, check: null }]);
+        next.jobs.find(item => item.id === job.id).imageRequests[request.imageId] = { ...request, status: 'completed', completedAt: new Date().toISOString() };
+        return next;
+      }); }
+      catch (error) { await discardGeneratedImage(storedPath); throw error; }
+      return json(res, 200, { state });
+    }
     const input = await inputJson(req);
     if (TRACKED_ROUTES[url.pathname]) res.activityId = activity.start({ route: url.pathname, label: TRACKED_ROUTES[url.pathname], ...activitySubject(input) });
     if (url.pathname === '/api/retention/restore') return json(res, 200, { state: mutateState(current => restoreRetainedSources(current, input.jobId)) });
@@ -218,36 +250,94 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, { registry: mutateRegistry(current => addAsset(current, { accountId: input.accountId, kind: input.kind, rights: input.rights, storedPath, features: input.features })) });
     }
     if (url.pathname === '/api/job') {
-      if (!['codex', 'claude'].includes(input.model || 'codex')) throw new Error('Codex or Claude Code subscription is required');
-      if (!['manual', 'codex'].includes(input.imageProvider || 'manual')) throw new Error('Select manual or Codex image generation');
+      const settings = loadSettings();
+      const provider = input.model || settings.textProvider;
+      const imageProvider = input.imageProvider || settings.imageProvider;
+      if (!['handoff', 'codex', 'claude'].includes(provider)) throw new Error('지원하지 않는 글 제공자입니다.');
+      if (!['handoff', 'manual', 'codex'].includes(imageProvider)) throw new Error('지원하지 않는 이미지 제공자입니다.');
+      const available = providerAvailability();
+      if (!available[provider] || imageProvider === 'codex' && !available.codex) throw new Error('선택한 제공자는 이 컴퓨터에서 사용할 수 없습니다.');
       const ids = Array.isArray(input.accountIds) ? input.accountIds : [input.accountId];
       const selected = ids.map(id => loadRegistry().accounts.find(item => item.id === id));
       if (!selected.length || selected.some(account => !account)) throw new Error('Select registered accounts');
       // Off channels (채널 설정) get no drafts for a new source.
-      const settings = loadSettings(), accounts = selected.filter(account => channelEnabled(settings, account.channel));
+      const accounts = selected.filter(account => channelEnabled(settings, account.channel));
       if (!accounts.length) throw new Error('All selected accounts are on channels turned off in channel settings');
       const sources = await collectSelected(input.sources, { workspace: input.workspace || process.cwd(), connectedReader: async spec => {
         const connector = loadConnectors().servers.find(item => item.id === spec.connectorId);
         if (!connector) throw new Error('Unknown connected source server');
         return readConnectedSource(connector, spec.toolName, spec.args || {});
       } });
-      const state = mutateState(current => createCampaign(current, { accounts: accounts.map(account => ({ id: account.id, handle: account.handle, goal: account.defaultGoal })), audience: input.audience, sources, model: input.model || 'codex', imageProvider: input.imageProvider || 'manual', projectName: input.projectName?.trim() || null }));
+      const state = mutateState(current => createCampaign(current, { accounts: accounts.map(account => ({ id: account.id, handle: account.handle, goal: account.defaultGoal })), audience: input.audience, sources, model: provider, imageProvider, projectName: input.projectName?.trim() || null }));
       return json(res, 200, { state });
     }
+    if (url.pathname === '/api/handoff/request') {
+      const current = loadState();
+      const request = await prepareHandoffRequest(current, loadRegistry(), input.jobId, loadAssetsStandard, input.stage || null);
+      if (current.jobs.find(job => job.id === input.jobId)?.providerRequest?.id !== request.id) {
+        const next = structuredClone(current);
+        next.jobs.find(job => job.id === input.jobId).providerRequest = request;
+        next.revision = current.revision + 1;
+        saveState(next, current.revision);
+      }
+      return json(res, 200, { request });
+    }
+    if (url.pathname === '/api/handoff/accept') {
+      const current = loadState();
+      const result = await acceptHandoffResult(current, loadRegistry(), input.requestId, input.text);
+      result.state.revision = current.revision + 1;
+      saveState(result.state, current.revision);
+      return json(res, 200, result);
+    }
+    if (url.pathname === '/api/handoff/cancel') {
+      const state = mutateState(current => {
+        const next = structuredClone(current);
+        const job = next.jobs.find(item => item.providerRequest?.id === input.requestId);
+        if (!job || job.providerRequest.status !== 'open') throw new Error('열린 넘기기 요청을 찾지 못했습니다.');
+        job.providerRequest.status = 'cancelled';
+        return next;
+      });
+      return json(res, 200, { state });
+    }
+    if (url.pathname === '/api/handoff/image/request') {
+      const current = loadState();
+      const job = current.jobs.find(item => item.id === input.jobId);
+      const image = job?.draft?.images.find(item => item.id === input.imageId);
+      if (job?.status !== 'draft' || job.imageProvider !== 'handoff' || !job.draft.imagePlanApproved || !image || image.pendingPath || image.generatedPath) throw new Error('이미지 넘기기를 시작할 수 없습니다.');
+      const existing = job.imageRequests?.[image.id];
+      if (existing?.status === 'open' && existing.draftRevision === job.draft.revision && Date.parse(existing.expiresAt) > Date.now()) return json(res, 200, { request: existing });
+      const standard = imageRequest(job.draft.standard, { position: `본문 ${image.afterParagraph}번째 문단 뒤`, scene: image.description, kind: image.kind });
+      const id = crypto.randomUUID();
+      const request = { id, jobId: job.id, imageId: image.id, provider: 'handoff', port: 'image', stage: 'image', status: 'open', draftRevision: job.draft.revision,
+        prompt: redactSensitiveText(`${standard?.text || `본문 ${image.afterParagraph}번째 문단 뒤에 넣을 ${image.kind || 'illustration'} 그림 한 장을 만드세요. 장면: ${image.description}`}\n\n완성된 그림 파일 한 장을 저장한 뒤 PostGen에 넣어 주세요.`),
+        referencePaths: standard?.referencePaths || [], scope: { references: standard?.referencePaths?.length || 0 },
+        createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 14 * 86_400_000).toISOString() };
+      const next = structuredClone(current);
+      next.jobs.find(item => item.id === job.id).imageRequests = { ...(job.imageRequests || {}), [image.id]: request };
+      next.revision = current.revision + 1;
+      saveState(next, current.revision);
+      return json(res, 200, { request });
+    }
     if (url.pathname === '/api/generate') {
-      const { state, usageEntries } = await generateJobDraft(input.jobId, { provider: input.provider, model: input.model });
+      const job = loadState().jobs.find(item => item.id === input.jobId);
+      if (!job) throw new Error('작업을 찾지 못했습니다.');
+      if (textProvider(job) === 'handoff') throw new Error('이 작업은 AI 앱으로 넘기기를 사용합니다.');
+      if (input.provider && input.provider !== textProvider(job)) throw new Error('글 제공자가 바뀌었습니다. 새로고침하세요.');
+      const { state, usageEntries } = await generateJobDraft(input.jobId, { provider: textProvider(job), model: input.model });
       const usage = summarizeUsage(usageEntries);
       return json(res, 200, { state, usage: { ...usage, text: describeUsage(usage) } });
     }
     if (url.pathname === '/api/evaluate') {
       const job = loadState().jobs.find(item => item.id === input.jobId);
       if (job?.status !== 'draft' || !job.draft?.standard?.sha256) throw new Error('Draft with applied standard is required for evaluation');
+      if (textProvider(job) === 'handoff') throw new Error('AI 앱으로 넘기기 카드에서 평가 요청을 복사하세요.');
       const registry = loadRegistry(), account = registry.accounts.find(item => item.id === job.accountId);
       if (!account) throw new Error('Account no longer exists');
       const standard = await loadAssetsStandard({ channel: account.channel, task: standardTask(account.channel, job.plan?.angle || job.audience) });
       if (!standard || standard.sha256 !== job.draft.standard.sha256) throw new Error('Assets Manager standard changed; regenerate the draft before evaluation');
       const sample = resolveAccount(registry, account.channel, account.handle).sample;
-      const modelOptions = { provider: input.provider || job.model, model: input.model };
+      if (input.provider && input.provider !== textProvider(job)) throw new Error('글 제공자가 바뀌었습니다. 새로고침하세요.');
+      const modelOptions = { provider: textProvider(job), model: input.model };
       let evaluated; try { evaluated = await evaluateDraft({ draft: job.draft, sample, audience: job.audience, goal: job.goal, sources: job.sources, standardChecks: standard.checks, standardText: standard.text, lengthRule: standard.length }, modelOptions); } catch (error) { mutateState(latest => recordModelUsage(latest, job.id, 'evaluation', error.usage)); throw error; }
       mutateState(latest => recordModelUsage(latest, job.id, 'evaluation', evaluated.usage));
       const state = mutateState(latest => setDraftEvaluation(latest, job.id, evaluated.evaluation, { lengthRule: standard.length }));
@@ -278,7 +368,14 @@ const server = http.createServer(async (req, res) => {
       if (input.assetId && !loadRegistry().assets?.some(asset => asset.id === input.assetId && asset.accountId === loadState().jobs.find(job => job.id === input.jobId)?.accountId)) throw new Error('Asset belongs to another account');
       return json(res, 200, { state: mutateState(current => approveImagePlan(current, input.jobId, input.assetId || null)) });
     }
-    if (url.pathname === '/api/images/provider') return json(res, 200, { state: mutateState(current => setImageProvider(current, input.jobId, input.provider)) });
+    if (url.pathname === '/api/text/provider') {
+      if (!providerAvailability()[input.provider]) throw new Error('이 컴퓨터에서 사용할 수 없는 글 제공자입니다.');
+      return json(res, 200, { state: mutateState(current => setTextProvider(current, input.jobId, input.provider)) });
+    }
+    if (url.pathname === '/api/images/provider') {
+      if (input.provider === 'codex' && !providerAvailability().codex) throw new Error('이 컴퓨터에서 Codex 이미지 제공자를 사용할 수 없습니다.');
+      return json(res, 200, { state: mutateState(current => setImageProvider(current, input.jobId, input.provider)) });
+    }
     if (url.pathname === '/api/images/position') return json(res, 200, { state: mutateState(current => setImagePosition(current, input.jobId, input.imageId, input.afterParagraph)) });
     if (url.pathname === '/api/images/remove') return json(res, 200, { state: mutateState(current => removeImageSuggestion(current, input.jobId, input.imageId)) });
     if (url.pathname === '/api/images/generate') {
@@ -368,7 +465,7 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, { state, usage: { ...normalizeUsage(job.model, null), subscriptionReason: '호스트 이미지 작업 사용량을 전달받지 못했습니다.' }, check });
     }
     if (url.pathname === '/api/images/accept-check') return json(res, 200, { state: mutateState(current => acceptImageCheck(current, input.jobId, input.imageId)) });
-    if (url.pathname === '/api/approve') return json(res, 200, { state: mutateState(current => approveDraft(current, input.jobId, { conflictAcknowledged: input.conflictAcknowledged === true })) });
+    if (url.pathname === '/api/approve') return json(res, 200, { state: mutateState(current => approveDraft(current, input.jobId, { conflictAcknowledged: input.conflictAcknowledged === true, standardUnverifiedAcknowledged: input.standardUnverifiedAcknowledged === true })) });
     if (url.pathname === '/api/publish-reservation') {
       const job = loadState().jobs.find(item => item.id === input.jobId);
       const channel = loadRegistry().accounts.find(item => item.id === job?.accountId)?.channel || null;

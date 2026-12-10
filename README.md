@@ -77,6 +77,8 @@ flowchart LR
 
 Skill로 글을 쓰려면 Node.js 20 이상과 로그인한 Codex CLI가 필요합니다. 로컬 검토 화면을 여는 데는 Codex CLI 로그인이나 포스팅용 크롬이 필요하지 않습니다. 포스팅용 크롬은 자동 예약 등록을 할 때 준비합니다.
 
+로컬 검토 화면의 새 글·이미지 기본 제공자는 **AI 앱으로 넘기기**입니다. 원본을 등록하고 `AI 앱으로 넘기기`에서 요청을 복사해 이미 쓰는 ChatGPT·Claude 앱에 붙여 넣은 다음 결과를 PostGen에 가져옵니다. 이미지도 요청을 복사하고 저장한 파일을 넣어 미리 본 뒤 연결합니다. Codex CLI와 Claude Code CLI는 컴퓨터에서 실행 파일을 찾았을 때 선택할 수 있습니다. Assets Manager 표준이 없는 초안은 발행 전에 `표준 확인`을 요구합니다.
+
 ```powershell
 node install.mjs     # 한 번만. Skill만 쓸 때는 npm 설치가 필요 없습니다
 ```

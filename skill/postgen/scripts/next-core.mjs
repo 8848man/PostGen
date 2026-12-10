@@ -40,7 +40,8 @@ export function validateState(state) {
     if (job.draft?.tags !== undefined) cleanTags(job.draft.tags);
     if ([job.archivedAt, job.archiveReleasedAt].some(value => value !== undefined && value !== null && !iso(value))) throw new Error('Invalid archive time');
     if (job.review && (!['rejected','improvement_requested'].includes(job.review.decision) || !nonempty(job.review.note, 2000) || !iso(job.review.at))) throw new Error('Invalid draft review');
-    if (job.imageProvider !== undefined && !['manual', 'codex'].includes(job.imageProvider)) throw new Error('Invalid image host');
+    if (job.textProvider !== undefined && !['handoff', 'codex', 'claude'].includes(job.textProvider)) throw new Error('Invalid text provider');
+    if (job.imageProvider !== undefined && !['manual', 'handoff', 'codex'].includes(job.imageProvider)) throw new Error('Invalid image host');
     if ((['approved','scheduled','due','awaiting_registration','preparing','review_required','ready_to_register','submitting','registered','verification_due','expired'].includes(job.status) || job.status === 'published' && job.publication?.source !== 'manual') && (!job.approval?.at || !job.draft)) throw new Error('Approved job needs a draft');
     if (job.status === 'published' && (!job.draft || !iso(job.publication?.at) || (!['manual', 'implicit'].includes(job.publication?.source) && !nonempty(job.publication?.postUrl, 2048)))) throw new Error('Published job needs a draft and publication record');
     if (job.status === 'published' && job.publication?.source === 'implicit' && !job.registration?.verified) throw new Error('Implicit publication needs a verified platform reservation');
@@ -177,24 +178,24 @@ function change(state, id, allowed, apply) {
   return validateState(next);
 }
 
-export function createJob(state, { accountId, accountHandle = accountId, audience, goal, sources, model = 'codex', imageProvider = 'manual', projectName = null }) {
+export function createJob(state, { accountId, accountHandle = accountId, audience, goal, sources, model = 'handoff', imageProvider = 'handoff', projectName = null }) {
   if (!nonempty(accountId, 80) || !nonempty(audience, 500) || !nonempty(goal, 500) || !Array.isArray(sources) || !sources.length) throw new Error('Account, audience, goal, and selected sources are required');
   const next = structuredClone(validateState(state));
   const now = new Date().toISOString();
-  next.jobs.push({ id: crypto.randomUUID(), campaignId: crypto.randomUUID(), accountId, accountHandle, audience, goal, model, imageProvider, projectName: projectName || projectNameForSources(sources), sources: safeSources(sources), plan: null, status: 'selected', draft: null, approval: null, schedule: null, diagnostics: [], createdAt: now, updatedAt: now });
+  next.jobs.push({ id: crypto.randomUUID(), campaignId: crypto.randomUUID(), accountId, accountHandle, audience, goal, model, textProvider: model, imageProvider, projectName: projectName || projectNameForSources(sources), sources: safeSources(sources), plan: null, status: 'selected', draft: null, approval: null, schedule: null, diagnostics: [], createdAt: now, updatedAt: now });
   next.revision++;
   return validateState(next);
 }
 
-export function createCampaign(state, { accounts, audience, sources, model = 'codex', imageProvider = 'manual', projectName = null }) {
+export function createCampaign(state, { accounts, audience, sources, model = 'handoff', imageProvider = 'handoff', projectName = null }) {
   if (!Array.isArray(accounts) || !accounts.length || !Array.isArray(sources) || !sources.length || !nonempty(audience, 500)) throw new Error('Select accounts, audience, and sources');
-  if (!['manual', 'codex'].includes(imageProvider)) throw new Error('Select a supported image host');
+  if (!['manual', 'handoff', 'codex'].includes(imageProvider)) throw new Error('Select a supported image host');
   const next = structuredClone(validateState(state)), now = new Date().toISOString(), campaignId = crypto.randomUUID();
   const uniqueAccounts = new Set();
   for (const account of accounts) {
     if (!nonempty(account.id, 80) || !nonempty(account.handle, 200) || !nonempty(account.goal, 500) || uniqueAccounts.has(account.id)) throw new Error('Invalid campaign account');
     uniqueAccounts.add(account.id);
-    next.jobs.push({ id: crypto.randomUUID(), campaignId, accountId: account.id, accountHandle: account.handle, audience, goal: account.goal, model, imageProvider, projectName: projectName || projectNameForSources(sources), sources: safeSources(sources), plan: null, status: 'selected', draft: null, approval: null, schedule: null, diagnostics: [], createdAt: now, updatedAt: now });
+    next.jobs.push({ id: crypto.randomUUID(), campaignId, accountId: account.id, accountHandle: account.handle, audience, goal: account.goal, model, textProvider: model, imageProvider, projectName: projectName || projectNameForSources(sources), sources: safeSources(sources), plan: null, status: 'selected', draft: null, approval: null, schedule: null, diagnostics: [], createdAt: now, updatedAt: now });
   }
   next.revision++;
   return validateState(next);
@@ -212,7 +213,7 @@ export function addCampaignAccounts(state, campaignId, accounts) {
     if (!nonempty(account.id, 80) || !nonempty(account.handle, 200) || !nonempty(account.goal, 500)) throw new Error('Invalid campaign account');
     if (existing.has(account.id)) continue;
     existing.add(account.id);
-    next.jobs.push({ id: crypto.randomUUID(), campaignId, accountId: account.id, accountHandle: account.handle, audience: seed.audience, goal: account.goal, model: seed.model, imageProvider: seed.imageProvider, projectName: seed.projectName, sources: structuredClone(seed.sources), plan: structuredClone(seed.plan), status: 'selected', draft: null, approval: null, schedule: null, diagnostics: [], createdAt: now, updatedAt: now });
+    next.jobs.push({ id: crypto.randomUUID(), campaignId, accountId: account.id, accountHandle: account.handle, audience: seed.audience, goal: account.goal, model: seed.model, textProvider: seed.textProvider || seed.model, imageProvider: seed.imageProvider, projectName: seed.projectName, sources: structuredClone(seed.sources), plan: structuredClone(seed.plan), status: 'selected', draft: null, approval: null, schedule: null, diagnostics: [], createdAt: now, updatedAt: now });
   }
   if (next.jobs.length === state.jobs.length) return state;
   next.revision++;
@@ -269,11 +270,11 @@ export function setDraft(state, id, draft, diagnostics = [], { channel = null } 
   });
 }
 
-export function approveDraft(state, id, { conflictAcknowledged = false } = {}) {
+export function approveDraft(state, id, { conflictAcknowledged = false, standardUnverifiedAcknowledged = false } = {}) {
   return change(state, id, ['draft'], job => {
     if (!job.draft) throw new Error('Missing draft');
     assertSafePublication(job);
-    if (!hasDraftStandard(job.draft)) throw new Error('Draft standard record is missing; regenerate with Assets Manager standard before review');
+    if (!hasDraftStandard(job.draft) && !standardUnverifiedAcknowledged) throw new Error('표준 미검증 초안입니다. 확인 후 다시 승인하세요.');
     const imageIds = new Set();
     const paragraphCount = job.draft.body.replace(/\r\n/g, '\n').split('\n').filter(line => line.trim()).length;
     for (const image of job.draft.images) { if (!nonempty(image.id, 80) || imageIds.has(image.id) || !Number.isInteger(image.afterParagraph) || image.afterParagraph < 1 || image.afterParagraph > paragraphCount || !nonempty(image.description, 2000)) throw new Error('Image suggestions need unique IDs and existing paragraph positions'); imageIds.add(image.id); }
@@ -289,7 +290,6 @@ export function approveDraft(state, id, { conflictAcknowledged = false } = {}) {
 export function reviewDraft(state, id, decision, note) {
   if (!['rejected', 'improvement_requested'].includes(decision) || !nonempty(note, 2000)) throw new Error('A review reason is required');
   return change(state, id, ['draft', 'approved'], job => {
-    if (!hasDraftStandard(job.draft)) throw new Error('Draft standard record is missing; regenerate with Assets Manager standard before review');
     job.review = { decision, note: redactSensitiveText(note.trim()), at: new Date().toISOString(), draftRevision: job.draft.revision };
     job.approval = null;
     job.status = 'draft';
@@ -302,10 +302,19 @@ export function approveImagePlan(state, id, assetId = null) {
     job.draft.images = job.draft.images.map(image => ({ ...image, assetId }));
   });
 }
+export function setTextProvider(state, id, provider) {
+  if (!['handoff', 'codex', 'claude'].includes(provider)) throw new Error('Unknown text provider');
+  return change(state, id, ['selected', 'draft'], job => {
+    job.textProvider = provider;
+    job.model = provider;
+    if (job.providerRequest?.status === 'open') job.providerRequest.status = 'cancelled';
+  });
+}
 export function setImageProvider(state, id, provider) {
-  if (!['manual', 'codex'].includes(provider)) throw new Error('Unknown image host');
+  if (!['manual', 'handoff', 'codex'].includes(provider)) throw new Error('Unknown image host');
   return change(state, id, ['draft'], job => {
     if (job.draft.images.some(image => image.pendingPath)) throw new Error('Review pending images before changing the image host');
+    for (const request of Object.values(job.imageRequests || {})) if (request.status === 'open') request.status = 'cancelled';
     job.imageProvider = provider;
   });
 }
@@ -341,7 +350,7 @@ export function attachGeneratedImage(state, id, imageId, generatedPath, check = 
 }
 export function recordImageCandidate(state, id, imageId, pendingPath, attempts) {
   return change(state, id, ['draft'], job => {
-    if (!job.draft?.imagePlanApproved || job.imageProvider !== 'codex') throw new Error('Codex image plan is not approved');
+    if (!job.draft?.imagePlanApproved || !['codex', 'handoff'].includes(job.imageProvider)) throw new Error('Image plan is not approved');
     const image = job.draft.images.find(item => item.id === imageId);
     if (!image || image.generatedPath || image.pendingPath || !nonempty(pendingPath, 2048) || !Array.isArray(attempts) || !attempts.length) throw new Error('Image is not ready for generation');
     image.pendingPath = pendingPath;

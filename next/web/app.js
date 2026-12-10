@@ -49,6 +49,7 @@ function setupPages() {
   showPage(currentPage);
 }
 setupPages();
+for (const name of ['model', 'imageProvider']) document.querySelector('#job').elements[name].addEventListener('change', () => { document.querySelector('#job').dataset.providerEdited = 'true'; });
 const scheduleInputs = new Map();
 const conflictChecks = new Set();
 const checkedChannels = new Set();
@@ -57,13 +58,93 @@ const ARCHIVE_AFTER_DAYS = 14;
 const VISIBLE_SOURCES = 5;
 const SETUP_ITEMS = {
   chrome: { group: '필수', title: '포스팅용 Chrome', why: '자동으로 작성 창을 채우거나 예약 등록할 때 필요합니다.', how: '포스팅용 Chrome 바로가기를 열고 PostGen 검토 화면을 다시 여세요.' },
-  codex: { group: '필수', title: 'Codex CLI 로그인', why: 'Codex로 글이나 이미지를 만들 때 필요합니다.', how: 'Codex CLI를 설치하고 Codex 앱에서 로그인한 뒤 PostGen을 다시 여세요.' },
-  claude: { group: '필수', title: 'Claude Code CLI 로그인', why: 'Claude Code로 글을 만들 때 필요합니다.', how: 'Claude Code CLI를 설치하고 로그인한 뒤 PostGen을 다시 여세요.' },
-  assets: { group: '필수', title: 'Assets Manager 표준 연결', why: '현재 검토 화면에서 표준을 적용한 초안을 만들 때 필요합니다.', how: 'Assets Manager의 cli.py 위치를 PostGen 실행 설정의 POSTGEN_ASSETS_CLI에 지정하고 다시 시작하세요. 이 연결은 MCP가 아닌 같은 컴퓨터의 CLI를 씁니다.' },
+  codex: { group: '선택', title: 'Codex CLI 로그인', why: 'Codex 제공자를 고른 경우에만 필요합니다.', how: 'Codex CLI를 설치하고 Codex 앱에서 로그인한 뒤 PostGen을 다시 여세요.' },
+  claude: { group: '선택', title: 'Claude Code CLI 로그인', why: 'Claude Code 제공자를 고른 경우에만 필요합니다.', how: 'Claude Code CLI를 설치하고 로그인한 뒤 PostGen을 다시 여세요.' },
+  assets: { group: '선택', title: 'Assets Manager 표준 연결', why: '표준 적용을 원하는 경우 연결합니다. 연결되지 않은 초안은 발행 전에 지침 적용 확인을 요청합니다.', how: 'Assets Manager의 cli.py 위치를 PostGen 실행 설정의 POSTGEN_ASSETS_CLI에 지정하고 다시 시작하세요.' },
   mcp: { group: '선택', title: 'MCP 자료 연결', why: '볼트 등 연결된 문서를 읽거나 허용된 도구로 작업할 때 편리합니다.', how: '아래 계정·자료·제작 설정의 MCP 연결에서 서버를 등록하고 도구 목록을 확인한 뒤 허용하세요.' }
 };
 let averageImageMs = 90_000;
 const missingImages = job => (job.draft?.images || []).filter(image => !image.generatedPath && !image.pendingPath).length;
+const jobTextProvider = job => job.textProvider || job.model || 'handoff';
+async function startHandoff(job, stage = null) {
+  const { request } = await api('/api/handoff/request', { jobId: job.id, stage });
+  try { await navigator.clipboard.writeText(request.prompt); say('요청을 복사했습니다. 사용하는 AI 앱에 붙여 넣으세요.', 20_000); }
+  catch { say('자동 복사가 막혔습니다. 아래 요청 칸에서 직접 복사하세요.', 20_000); }
+}
+function handoffCard(job, group) {
+  const request = job.providerRequest;
+  if (!request && job.status !== 'selected') return null;
+  const card = document.createElement('section'); card.className = 'handoff-card';
+  const heading = document.createElement('h4'); heading.textContent = `AI 앱으로 넘기기${request?.stage === 'shared-plan' ? ' · 공통 기획' : request?.stage === 'evaluation' ? ' · 평가' : ' · 계정 글'}`; card.append(heading);
+  if (!request || request.status !== 'open') {
+    const next = group.find(item => jobTextProvider(item) === 'handoff' && ['selected', 'draft'].includes(item.status) && (!item.draft || item.id === job.id && request?.stage === 'shared-plan'));
+    if (next) card.append(button(request?.status === 'completed' ? '다음 계정 복사' : '① 복사', () => startHandoff(next)));
+    return card;
+  }
+  const scope = document.createElement('p'); scope.textContent = `보낼 자료: 출처 ${request.scope.sources.length}개 (${request.scope.sources.join(', ')}) · 외부 AI 앱에는 사용자가 직접 붙여 넣습니다.`; card.append(scope);
+  if (request.draftRevision !== (job.draft?.revision || 0)) { card.append(button('작업 변경됨 · 새 요청 복사', () => startHandoff(job, request.stage === 'evaluation' ? 'evaluation' : null))); return card; }
+  const prompt = document.createElement('textarea'); prompt.readOnly = true; prompt.rows = 7; prompt.value = request.prompt; prompt.setAttribute('aria-label', 'AI 앱에 보낼 요청'); card.append(prompt);
+  const row = document.createElement('div'); row.className = 'actions';
+  row.append(button('① 복사', async () => { try { await navigator.clipboard.writeText(request.prompt); say('요청을 복사했습니다.'); } catch { prompt.select(); say('Ctrl+C로 복사하세요.'); } }));
+  row.append(button('요청 다시 확인', () => startHandoff(job, request.stage === 'evaluation' ? 'evaluation' : null)));
+  const app = document.createElement('select'); app.setAttribute('aria-label', '열 AI 앱');
+  for (const [value, label] of [['', 'AI 앱 선택'], ['https://chatgpt.com/', 'ChatGPT'], ['https://claude.ai/', 'Claude']]) { const option = document.createElement('option'); option.value = value; option.textContent = label; app.append(option); }
+  row.append(app, button('② AI 앱 열기', () => { if (!app.value) return say('사용하는 AI 앱을 선택하세요.'); window.open(app.value, '_blank', 'noopener,noreferrer'); })); card.append(row);
+  const result = document.createElement('textarea'); result.rows = 8; result.placeholder = 'AI 앱의 결과를 여기에 붙여 넣으세요. 붙여 넣으면 즉시 검사합니다.'; result.setAttribute('aria-label', 'AI 앱 결과'); card.append(result);
+  const error = document.createElement('p'); error.setAttribute('role', 'alert'); card.append(error);
+  const repair = button('형식 수정 요청 문구 복사', async () => {
+    const note = `PostGen이 결과를 검사했을 때 ${error.textContent} 결과 원문을 다시 싣지 말고, 요청한 출처 ID만 인용해 코드 블록 안 JSON 하나로 다시 보내 주세요. 초안 단계라면 ## 제목, ## 본문, ## 태그, ## 출처 ID 네 제목의 Markdown도 가능합니다. 요청 ID ${request.id.slice(0, 8)}를 마지막 줄에 적어 주세요.`;
+    await navigator.clipboard.writeText(note);
+    say('형식 수정 요청 문구를 복사했습니다.');
+  }); repair.hidden = true; card.append(repair);
+  const submit = button('③ 결과 가져오기', async () => {
+    try { if (job.status === 'draft' && job.draft && !confirm('지금 초안을 이 결과로 바꿀까요? 기존 초안은 되돌릴 수 없습니다.')) return; const response = await api('/api/handoff/accept', { requestId: request.id, text: result.value }); say(`결과를 가져왔습니다 (${response.resultFormat}).`, 20_000); result.value = ''; }
+    catch (failure) { error.textContent = failure.message; repair.hidden = false; throw failure; }
+  });
+  result.addEventListener('paste', () => setTimeout(() => { if (result.value.trim()) submit.click(); }, 0));
+  card.append(submit, button('요청 취소', () => api('/api/handoff/cancel', { requestId: request.id })));
+  return card;
+}
+async function uploadHandoffImage(file, requestId) {
+  if (!file || file.size > 15_000_000) throw new Error('15MB 이하의 그림 한 장을 선택하세요.');
+  const bitmap = await createImageBitmap(file);
+  const canvas = document.createElement('canvas'); canvas.width = bitmap.width; canvas.height = bitmap.height;
+  if (!canvas.width || !canvas.height || canvas.width * canvas.height > 40_000_000) { bitmap.close(); throw new Error('그림 크기를 확인해 주세요.'); }
+  canvas.getContext('2d').drawImage(bitmap, 0, 0); bitmap.close();
+  const png = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+  if (!png || png.size > 15_000_000) throw new Error('PNG로 변환한 그림이 15MB를 넘습니다.');
+  const response = await fetch(`/api/handoff/image/accept?requestId=${encodeURIComponent(requestId)}`, { method: 'POST', headers: { 'x-postgen-token': token, 'Content-Type': 'image/png' }, body: png });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || '그림을 가져오지 못했습니다.');
+  return result;
+}
+function handoffImageCard(job, image) {
+  const card = document.createElement('div'); card.className = 'handoff-card';
+  const request = job.imageRequests?.[image.id];
+  if (!request || request.status !== 'open') {
+    card.append(button('이미지 AI 앱으로 넘기기', async () => {
+      const response = await api('/api/handoff/image/request', { jobId: job.id, imageId: image.id });
+      try { await navigator.clipboard.writeText(response.request.prompt); say('이미지 요청을 복사했습니다.'); } catch { say('아래 요청 칸에서 직접 복사하세요.'); }
+    }));
+    return card;
+  }
+  const note = document.createElement('p'); note.textContent = `① 복사 → ② AI 앱에 붙여 넣기 → ③ 그림 파일 넣기 · 참조 그림 ${request.scope.references}장`; card.append(note);
+  if (request.draftRevision !== job.draft.revision) { card.append(button('이미지 변경됨 · 새 요청 만들기', () => api('/api/handoff/image/request', { jobId: job.id, imageId: image.id }))); return card; }
+  const prompt = document.createElement('textarea'); prompt.value = request.prompt; prompt.readOnly = true; prompt.rows = 5; prompt.setAttribute('aria-label', '이미지 AI 앱 요청'); card.append(prompt);
+  card.append(button('요청 복사', async () => { try { await navigator.clipboard.writeText(request.prompt); say('이미지 요청을 복사했습니다.'); } catch { prompt.select(); say('Ctrl+C로 복사하세요.'); } }));
+  if (request.referencePaths?.length) {
+    const references = document.createElement('p'); references.textContent = `첨부할 참조 그림: ${request.referencePaths.map(path => path.split(/[\\/]/).at(-1)).join(', ')}`; card.append(references);
+    card.append(button('참조 그림 경로 복사', async () => { await navigator.clipboard.writeText(request.referencePaths.join('\n')); say('참조 그림 경로를 복사했습니다. AI 앱에 파일을 첨부하세요.'); }));
+  }
+  const file = document.createElement('input'); file.type = 'file'; file.accept = 'image/png,image/jpeg,image/webp'; file.setAttribute('aria-label', 'AI 앱에서 저장한 그림 파일');
+  const receive = async selected => { try { await uploadHandoffImage(selected, request.id); await refresh(); say('그림 후보를 가져왔습니다. 미리 본 뒤 확인·연결하세요.'); } catch (error) { say(error.message, 60_000); } };
+  file.onchange = () => receive(file.files[0]);
+  card.ondragover = event => { event.preventDefault(); };
+  card.ondrop = event => { event.preventDefault(); if (event.dataTransfer.files.length !== 1) return say('그림 한 장만 넣어 주세요.'); receive(event.dataTransfer.files[0]); };
+  card.onpaste = event => { const images = [...event.clipboardData.files].filter(item => item.type.startsWith('image/')); if (images.length !== 1) return say('클립보드에서 그림 한 장을 찾지 못했습니다. 파일로 저장해 넣어 주세요.'); event.preventDefault(); receive(images[0]); };
+  card.append(file);
+  return card;
+}
 function defaultPublishTime() { const value = new Date(Date.now() + 24 * 60 * 60 * 1000); value.setSeconds(0, 0); value.setMinutes(Math.ceil(value.getMinutes() / 10) * 10); return localDateTime(value); }
 // Make every missing image of the given channels in one server request, so the activity button can show n/m progress.
 async function generateImagesFor(jobIds) {
@@ -315,7 +396,7 @@ function confirmUnverifiedStandard() {
   return new Promise(resolve => {
     const dialog = document.createElement('dialog'); dialog.className = 'image-revision-dialog'; dialog.setAttribute('aria-label', '표준 확인');
     const form = document.createElement('form'); form.method = 'dialog';
-    const message = document.createElement('p'); message.textContent = '표준 미검증 글입니다. 발행하시겠습니까?';
+    const message = document.createElement('p'); message.textContent = '표준 확인이 안된 글입니다. 발행하시겠습니까?';
     const actions = document.createElement('div'); actions.className = 'image-revision-actions';
     const cancel = document.createElement('button'); cancel.type = 'submit'; cancel.value = 'cancel'; cancel.textContent = '취소';
     const publish = document.createElement('button'); publish.type = 'submit'; publish.value = 'publish'; publish.textContent = '발행';
@@ -393,7 +474,9 @@ function channelBulkBar(allJobs) {
   const generate = button('선택 채널 초안 생성', async () => {
     const targets = checked().filter(job => ['selected', 'draft'].includes(job.status));
     if (!targets.length) throw new Error('초안을 생성할 채널을 선택하세요.');
-    for (const job of targets) await api('/api/generate', { jobId: job.id, provider: job.model });
+    const handoff = targets.find(job => jobTextProvider(job) === 'handoff');
+    if (handoff) { selectedJobId = handoff.id; await startHandoff(handoff); return; }
+    for (const job of targets) await api('/api/generate', { jobId: job.id, provider: jobTextProvider(job) });
     say(`${targets.length}개 채널의 초안을 생성했습니다.`, 60_000);
   }, () => checked().some(job => ['selected', 'draft'].includes(job.status)) ? null : '초안을 생성할 채널을 선택하세요.');
   generate.classList.add('primary-action');
@@ -471,6 +554,7 @@ async function submitJob(event) {
     }
     await api('/api/job', { accountIds, audience: form.audience, model: form.model, imageProvider: form.imageProvider, projectName: form.projectName, sources });
     event.target.reset();
+    delete event.target.dataset.providerEdited;
     await refresh();
     showPage('inbox');
   } catch (error) { say(error.message); }
@@ -553,6 +637,14 @@ async function refresh() {
   for (const name of ['backgroundNotifications', 'autoImageCheck']) settingsForm.elements[name].checked = cache.settings[name];
   settingsForm.elements.codexImageModel.replaceChildren(...(cache.codexModels || []).map(model => { const option = document.createElement('option'); option.value = model.id; option.textContent = model.recommended ? `${model.label} (권장)` : model.label; return option; }));
   settingsForm.elements.codexImageModel.value = cache.settings.codexImageModel;
+  settingsForm.elements.textProvider.value = cache.settings.textProvider;
+  settingsForm.elements.imageProvider.value = cache.settings.imageProvider;
+  const jobForm = document.querySelector('#job');
+  for (const form of [settingsForm, jobForm]) for (const name of ['textProvider', 'model', 'imageProvider']) {
+    const select = form.elements[name]; if (!select) continue;
+    for (const option of select.options) if (option.value === 'codex' || option.value === 'claude') { option.disabled = !cache.providers?.[option.value]; option.textContent = option.textContent.replace(/ \(이 컴퓨터에서 사용할 수 없음\)$/, '') + (option.disabled ? ' (이 컴퓨터에서 사용할 수 없음)' : ''); }
+  }
+  if (!jobForm.dataset.providerEdited) { jobForm.elements.model.value = cache.settings.textProvider; jobForm.elements.imageProvider.value = cache.settings.imageProvider; }
   const accountSelect = document.querySelector('#accounts'); const selectedAccounts = new Set([...accountSelect.selectedOptions].map(option => option.value)); accountSelect.replaceChildren();
   const sampleAccountSelect = document.querySelector('#sample-accounts'); sampleAccountSelect.replaceChildren();
   const assetAccountSelect = document.querySelector('#asset-accounts'); assetAccountSelect.replaceChildren();
@@ -617,11 +709,12 @@ async function refresh() {
     const article = document.createElement('article'); article.className = 'job';
     const account = cache.registry.accounts.find(item => item.id === job.accountId);
     const title = document.createElement('h3'); title.textContent = job.draft?.title || '새 글 작업'; article.append(title);
-    const meta = document.createElement('small'); meta.textContent = `${channelLabels[account?.channel] || '채널'} / ${account?.handle || '?'} · ${displayStatus(job)} · 글 ${job.model === 'claude' ? 'Claude Code' : 'Codex'} / 이미지 ${job.imageProvider === 'codex' ? 'Codex' : '직접 생성·연결'} · ${job.audience}`; article.append(meta);
+    const meta = document.createElement('small'); meta.textContent = `${channelLabels[account?.channel] || '채널'} / ${account?.handle || '?'} · ${displayStatus(job)} · 글 ${{ handoff: 'AI 앱으로 넘기기', claude: 'Claude Code', codex: 'Codex' }[jobTextProvider(job)]} / 이미지 ${job.imageProvider === 'codex' ? 'Codex' : job.imageProvider === 'handoff' ? 'AI 앱으로 넘기기' : '직접 생성·연결'} · ${job.audience}`; article.append(meta);
     if (job.status === 'selected') {
-      const generate = button('초안 생성', async () => { say('초안을 생성합니다. 오른쪽 작업 버튼에서 진행 상황을 확인하세요.', 300_000); await api('/api/generate', { jobId: job.id, provider: job.model }); });
+      const generate = jobTextProvider(job) === 'handoff' ? button('AI 앱으로 넘기기', () => startHandoff(job)) : button('초안 생성', async () => { say('초안을 생성합니다. 오른쪽 작업 버튼에서 진행 상황을 확인하세요.', 300_000); await api('/api/generate', { jobId: job.id, provider: jobTextProvider(job) }); });
       generate.classList.add('primary-action'); article.append(generate);
     }
+    if (jobTextProvider(job) === 'handoff') { const handoff = handoffCard(job, group); if (handoff) article.append(handoff); }
     const usage = document.createElement('p'); usage.textContent = `이 글: ${usageText(job.modelUsage || [])} · 묶음: ${usageText(group.flatMap(item => item.modelUsage || []))}`; article.append(usage);
     const outcome = document.createElement('div'); outcome.className = 'outcome';
     const outcomeTitle = document.createElement('strong'); outcomeTitle.textContent = '예상 결과와 현재 상태'; outcome.append(outcomeTitle);
@@ -702,6 +795,7 @@ async function refresh() {
           block.append(placement);
         }
         const visibleCheck = image.pendingPath ? image.pendingCheck : image.check;
+        if (job.status === 'draft' && job.draft.imagePlanApproved && job.imageProvider === 'handoff' && !image.pendingPath && !image.generatedPath) block.append(handoffImageCard(job, image));
         if (visibleCheck?.passed === false) { const check = document.createElement('p'); check.textContent = `자동 점검 실패: ${visibleCheck.reason}${visibleCheck.manualAccepted ? ' · 수동 승인됨' : ''}`; block.append(check); }
         if (image.generatedPath || image.pendingPath) {
           try {
@@ -710,7 +804,12 @@ async function refresh() {
           }
           catch { const error = document.createElement('p'); error.textContent = '이미지를 불러오지 못했습니다. 파일을 확인하세요.'; block.append(error); }
         }
-        if (job.status === 'draft' && (image.pendingPath || image.generatedPath)) {
+        if (job.status === 'draft' && image.pendingPath && job.imageProvider === 'handoff') block.append(button('이 그림 확인·연결', async () => {
+          if (!confirm('그림의 내용과 품질을 직접 확인했습니까?')) return;
+          await api('/api/images/confirm', { jobId: job.id, imageId: image.id, candidatePath: image.pendingPath, reviewed: true });
+          say('검수한 그림을 글에 연결했습니다.');
+        }));
+        if (job.status === 'draft' && (image.pendingPath || image.generatedPath) && cache.providers?.codex) {
           const regenerate = button('이 이미지 재생성', async () => {
             const instructions = await imageRevisionDialog(); if (!instructions) return;
             if (job.imageProvider !== 'codex') await api('/api/images/provider', { jobId: job.id, provider: 'codex' });
@@ -785,12 +884,19 @@ async function refresh() {
     const advanced = document.createElement('details'); advanced.className = 'advanced-actions'; advanced.open = !!advancedOpen;
     const advancedLabel = document.createElement('summary'); advancedLabel.textContent = '글·이미지 편집 옵션'; advanced.append(advancedLabel);
     const actions = document.createElement('div'); actions.className = 'actions'; advanced.append(actions); article.append(advanced);
+    if (['selected', 'draft'].includes(job.status)) actions.append(button('글 제공자 변경', async () => {
+      const choices = [['handoff', 'AI 앱으로 넘기기'], ...(cache.providers?.codex ? [['codex', 'Codex CLI']] : []), ...(cache.providers?.claude ? [['claude', 'Claude Code CLI']] : [])];
+      const input = await inputDialog('글 제공자 변경', [{ name: 'provider', label: '다음 초안 생성에 사용할 제공자', options: choices, value: jobTextProvider(job) }]);
+      if (input && input.provider !== jobTextProvider(job)) await api('/api/text/provider', { jobId: job.id, provider: input.provider });
+    }));
+    if (job.status === 'draft' && job.imageProvider !== 'handoff' && !job.draft.images.some(image => image.pendingPath)) actions.append(button('이미지 AI 앱으로 넘기기 사용', () => api('/api/images/provider', { jobId: job.id, provider: 'handoff' })));
     if (['draft','approved'].includes(job.status) && hasDraftStandard(job)) for (const [decision, label] of [['improvement_requested','개선'], ['rejected','반려']]) actions.append(button(label, async () => { const input = await inputDialog(`${label} 사유`, [{ name: 'note', label: '작업에 기록할 사유', multiline: true, required: true }]); if (!input?.note.trim()) return; await api('/api/draft/review', { jobId: job.id, decision, note: input.note.trim() }); }));
     if (cache.state.retentionTrash?.some(entry => entry.jobId === job.id && Date.parse(entry.purgeAt) > Date.now())) actions.append(button('원본·기획 복원 (14일)', async () => api('/api/retention/restore', { jobId: job.id })));
-    if (['selected','draft'].includes(job.status)) { const sharedPlan = group.length > 1 && !job.plan; const calls = sharedPlan ? 2 : 1; actions.append(button(sharedPlan ? '초안 생성 (공통 기획+작성 2회)' : '초안 생성 (기획·작성 1회)', async () => { say(`생성 중입니다. 호스트 ${calls}회 응답을 기다려 주세요.`); const generated = await api('/api/generate', { jobId: job.id, provider: job.model }); if (generated.usage?.text) say(`초안 생성 완료 · ${generated.usage.text.replace(/\n/g, ' · ')}`, 60_000); })); }
-    if (job.status === 'draft' && hasDraftStandard(job)) actions.append(button('별도 모델 평가 (호스트 1회)', async () => { say('평가 중입니다. 호스트 응답을 기다려 주세요.'); const evaluated = await api('/api/evaluate', { jobId: job.id, provider: job.model }); if (evaluated.usage?.text) say(`평가 완료 · ${evaluated.usage.text.replace(/\n/g, ' · ')}`, 60_000); }));
+    if (['selected','draft'].includes(job.status) && jobTextProvider(job) !== 'handoff') { const sharedPlan = group.length > 1 && !job.plan; const calls = sharedPlan ? 2 : 1; actions.append(button(sharedPlan ? '초안 생성 (공통 기획+작성 2회)' : '초안 생성 (기획·작성 1회)', async () => { say(`생성 중입니다. 호스트 ${calls}회 응답을 기다려 주세요.`); const generated = await api('/api/generate', { jobId: job.id, provider: jobTextProvider(job) }); if (generated.usage?.text) say(`초안 생성 완료 · ${generated.usage.text.replace(/\n/g, ' · ')}`, 60_000); })); }
+    if (job.status === 'draft' && hasDraftStandard(job) && jobTextProvider(job) !== 'handoff') actions.append(button('별도 모델 평가 (호스트 1회)', async () => { say('평가 중입니다. 호스트 응답을 기다려 주세요.'); const evaluated = await api('/api/evaluate', { jobId: job.id, provider: jobTextProvider(job) }); if (evaluated.usage?.text) say(`평가 완료 · ${evaluated.usage.text.replace(/\n/g, ' · ')}`, 60_000); }));
+    if (job.status === 'draft' && hasDraftStandard(job) && jobTextProvider(job) === 'handoff') actions.append(button('AI 앱에 평가 요청', () => startHandoff(job, 'evaluation')));
     if (job.status === 'draft') actions.append(button('초안 수정', async () => { const { lock } = await api('/api/draft/lock', { jobId: job.id }); try { const input = await inputDialog('초안 수정', [{ name: 'title', label: '제목', value: job.draft.title, required: true }, { name: 'tags', label: '추천 태그 (쉼표로 구분, 최대 5개)', value: (job.draft.tags || []).join(', ') }, { name: 'body', label: '본문', value: job.draft.body, multiline: true, rows: 16, required: true }]); if (!input) return; const tags = input.tags.split(',').map(tag => tag.trim()).filter(Boolean); await api('/api/draft', { jobId: job.id, draft: { ...job.draft, title: input.title, tags, body: input.body }, lockToken: lock.token, expectedDraftRevision: lock.draftRevision }); } finally { await api('/api/draft/unlock', { jobId: job.id, token: lock.token }); } }));
-    if (job.status === 'draft' && job.draft.images.length && job.imageProvider !== 'codex') actions.append(button('Codex 이미지 생성 사용', async () => api('/api/images/provider', { jobId: job.id, provider: 'codex' })));
+    if (job.status === 'draft' && job.draft.images.length && job.imageProvider !== 'codex' && cache.providers?.codex) actions.append(button('Codex 이미지 생성 사용', async () => api('/api/images/provider', { jobId: job.id, provider: 'codex' })));
     if (job.status === 'draft' && job.draft.images.length && !job.draft.imagePlanApproved) actions.append(button('이미지 제안 승인', async () => { const assets = (cache.registry.assets || []).filter(asset => asset.accountId === job.accountId); const input = await inputDialog('이미지 제안 승인', [{ name: 'assetId', label: '사용할 자산', options: [['', '자산 없이 생성'], ...assets.map(asset => [asset.id, `${asset.kind} / ${asset.features}`])] }]); if (!input) return; await api('/api/images/approve-plan', { jobId: job.id, assetId: input.assetId || null }); }));
     if (job.status === 'draft' && job.draft.imagePlanApproved && job.imageProvider === 'codex' && job.draft.images.some(image => !image.generatedPath && !image.pendingPath)) actions.append(button('남은 이미지 후보 모두 생성', async () => { const remaining = job.draft.images.filter(image => !image.generatedPath && !image.pendingPath); if (!confirm(`${remaining.length}개 이미지 후보를 순서대로 생성합니까? 생성된 후보는 이 화면에서 확인한 뒤 연결합니다.`)) return; let completed = 0; for (const image of remaining) { say(`이미지 생성 중 ${completed + 1}/${remaining.length}: ${image.description.slice(0, 35)}`, 300_000); try { await api('/api/images/generate', { jobId: job.id, imageId: image.id }); completed++; await refresh(); } catch (error) { say(`${completed}개 생성 후 중단: ${error.message}`, 60_000); return; } } say(`${completed}개 이미지 후보를 생성했습니다. 미리 본 뒤 각각 확인·연결하세요.`, 60_000); }));
     if (job.status === 'draft' && job.draft.imagePlanApproved) for (const image of job.draft.images) {
@@ -818,7 +924,7 @@ async function refresh() {
   }
 }
 document.querySelector('#account').onsubmit = async event => { event.preventDefault(); try { await api('/api/account', Object.fromEntries(new FormData(event.target))); event.target.reset(); await refresh(); } catch (error) { say(error.message); } };
-document.querySelector('#settings').onsubmit = async event => { event.preventDefault(); const form = event.target; try { await api('/api/settings', { retentionMonths: Number(form.elements.retentionMonths.value), backgroundNotifications: form.elements.backgroundNotifications.checked, autoImageCheck: form.elements.autoImageCheck.checked, maxImageGenerations: Number(form.elements.maxImageGenerations.value), codexImageModel: form.elements.codexImageModel.value }); await refresh(); say('운영 설정을 저장했습니다.'); } catch (error) { say(error.message); } };
+document.querySelector('#settings').onsubmit = async event => { event.preventDefault(); const form = event.target; try { await api('/api/settings', { retentionMonths: Number(form.elements.retentionMonths.value), backgroundNotifications: form.elements.backgroundNotifications.checked, autoImageCheck: form.elements.autoImageCheck.checked, maxImageGenerations: Number(form.elements.maxImageGenerations.value), codexImageModel: form.elements.codexImageModel.value, textProvider: form.elements.textProvider.value, imageProvider: form.elements.imageProvider.value }); await refresh(); say('운영 설정을 저장했습니다.'); } catch (error) { say(error.message); } };
 document.querySelector('#sample').onsubmit = async event => { event.preventDefault(); const input = Object.fromEntries(new FormData(event.target)); try { const result = await api('/api/sample/analyze', input); document.querySelector('#analysis').textContent = JSON.stringify(result.analysis, null, 2); const registry = await api('/api/sample', { ...input, rules: result.analysis.rules }); say('제안 규칙을 확인한 뒤 아래에서 승인하세요.'); await refresh(); } catch (error) { say(error.message); } };
 document.querySelector('#asset').onsubmit = async event => { event.preventDefault(); try { await api('/api/asset', Object.fromEntries(new FormData(event.target))); event.target.reset(); await refresh(); } catch (error) { say(error.message); } };
 document.querySelector('#connector').onsubmit = async event => { event.preventDefault(); const input = Object.fromEntries(new FormData(event.target)); try { input.args = JSON.parse(input.args); await api('/api/connector', input); event.target.reset(); await refresh(); } catch (error) { say(error.message); } };
