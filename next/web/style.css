@@ -61,6 +61,36 @@ main { max-width: 1800px; margin: auto; padding: 0 32px 80px; }
 .page-content { max-width: 1120px; }
 .page-content[data-page="review"] { max-width: 1050px; }
 .page-content[data-page="settings"] { max-width: 1240px; }
+.page-content[data-page="inbox"] { max-width: none; }
+.page-content[data-page="inbox"] .review-workspace { grid-template-columns: minmax(0, 1.05fr) minmax(0, .95fr) minmax(0, 1.8fr); gap: 14px; }
+.page-content[data-page="inbox"] .review-column { padding: 20px; min-height: 680px; }
+.page-content[data-page="inbox"] .review-column h2 { font-size: 22px; }
+.page-content[data-page="inbox"] .review-column > p { min-height: 0; margin-bottom: 14px; }
+.page-content[data-page="inbox"] .review-column:last-child { border-color: #3469c4; }
+.source-disclosure { margin-top: 18px; border-top: 1px solid #dce6f2; padding-top: 14px; }
+.source-disclosure > summary { cursor: pointer; font-weight: 800; color: #244a83; }
+.source-disclosure .source-detail { margin-top: 12px; }
+#channel-jobs { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+#channel-jobs .channel-bulk, #channel-jobs > .empty { grid-column: 1 / -1; }
+#channel-jobs .channel-pick { display: grid; grid-template-columns: 18px minmax(0, 1fr); min-width: 0; gap: 5px; }
+#channel-jobs .channel-pick > input { flex: none; margin-top: 16px; }
+#channel-jobs .channel-generate { grid-column: 2; width: 100%; padding: 7px 10px; font-size: 13px; }
+#channel-jobs .channel-card { min-width: 0; padding: 10px; }
+#channel-jobs .channel-card.selected { padding: 9px; }
+#channel-jobs .channel-card strong, #channel-jobs .channel-card small, #channel-jobs .channel-card span { overflow-wrap: anywhere; }
+#channel-jobs .channel-card span:not(.channel-off-badge) { display: none; }
+.account-slots { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 0 0 18px; }
+.account-slots:empty { display: none; }
+.account-slots h3 { grid-column: 1 / -1; margin: 0; font-size: 17px; }
+.slot-card { display: grid; gap: 4px; min-width: 0; padding: 10px 12px; border: 1px solid #d6e4f4; border-radius: 10px; background: #f7faff; overflow-wrap: anywhere; }
+.slot-card.selected { border-color: #3469c4; background: #eaf2ff; }
+.slot-card small { color: #465a76; }
+.slot-card .slot-overlap { color: #8a3d17; font-weight: 800; }
+.schedule-history { margin-top: 18px; padding: 22px; background: #fff; border: 1px solid #d5e1ef; border-radius: 18px; }
+.schedule-history h2 { margin: 0 0 6px; }
+.schedule-history .pick-list { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 1100px) { .page-content[data-page="inbox"] .review-workspace { grid-template-columns: repeat(2, minmax(0, 1fr)); } .page-content[data-page="inbox"] .review-column:last-child { grid-column: 1 / -1; } }
+@media (max-width: 700px) { .page-content[data-page="inbox"] .review-workspace, .schedule-history .pick-list { grid-template-columns: 1fr; } .page-content[data-page="inbox"] .review-column:last-child { grid-column: auto; } #channel-jobs { grid-template-columns: 1fr; } }
 .page-content .review-column { min-height: 0; }
 .page-content[data-page="source"] > section { background: #fff; border: 1px solid #d5e1ef; border-radius: 18px; padding: 28px; }
 .source-options { border: 1px solid #dce4ef; border-radius: 10px; padding: 12px 16px; }
