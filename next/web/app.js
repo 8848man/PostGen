@@ -8,12 +8,16 @@ const PAGE_NAMES = { inbox: '작업함', source: '새 원본', detail: '원본 �
 let currentPage = PAGE_NAMES[hashParams.get('page')] ? hashParams.get('page') : 'inbox';
 function showPage(page) {
   currentPage = PAGE_NAMES[page] ? page : 'inbox';
-  for (const section of document.querySelectorAll('[data-page]')) section.hidden = section.dataset.page !== currentPage;
+  const visiblePage = ['detail', 'review', 'schedule'].includes(currentPage) ? 'inbox' : currentPage;
+  for (const section of document.querySelectorAll('[data-page]')) section.hidden = section.dataset.page !== visiblePage;
   for (const tab of document.querySelectorAll('.page-tab')) { const active = tab.dataset.target === currentPage; tab.classList.toggle('active', active); if (active) tab.setAttribute('aria-current', 'page'); else tab.removeAttribute('aria-current'); }
   document.querySelector('#page-heading').textContent = PAGE_NAMES[currentPage];
   message.textContent = '';
   rememberSelection();
-  window.scrollTo(0, 0);
+  if (currentPage === 'schedule') document.querySelector('#schedule-list')?.scrollIntoView();
+  else if (currentPage === 'review') document.querySelector('#jobs')?.scrollIntoView();
+  else if (currentPage === 'detail') document.querySelector('#sources')?.scrollIntoView();
+  else window.scrollTo(0, 0);
 }
 function setupPages() {
   const steps = document.querySelector('.steps');
@@ -27,20 +31,24 @@ function setupPages() {
   const jobSection = document.querySelector('#job').closest('section');
   const pages = new Map();
   for (const key of Object.keys(PAGE_NAMES)) { const section = document.createElement('section'); section.dataset.page = key; section.className = 'page-content'; pages.set(key, section); nav.parentNode.insertBefore(section, heading.nextSibling); }
-  pages.get('inbox').append(columns[0]);
-  pages.get('detail').append(document.querySelector('#sources'));
-  pages.get('detail').append(columns[1]);
-  pages.get('review').append(columns[2]);
+  pages.get('inbox').append(workspace);
+  const sourceDetail = document.querySelector('#sources');
+  const sourceDisclosure = document.createElement('details'); sourceDisclosure.className = 'source-disclosure'; sourceDisclosure.open = true;
+  const sourceSummary = document.createElement('summary'); sourceSummary.textContent = '선택한 원본 상세';
+  sourceDetail.before(sourceDisclosure); sourceDisclosure.append(sourceSummary, sourceDetail);
+  const slots = document.createElement('section'); slots.id = 'account-slots'; slots.className = 'account-slots'; slots.setAttribute('aria-label', '계정별 발행 슬롯');
+  document.querySelector('#jobs').before(slots);
   pages.get('source').append(jobSection);
   const jobForm = document.querySelector('#job');
   const optional = document.createElement('details'); optional.className = 'source-options';
   const optionalTitle = document.createElement('summary'); optionalTitle.textContent = '모델·연결 옵션'; optional.append(optionalTitle);
   for (const name of ['model', 'imageProvider', 'connectorId', 'sourceToolName', 'sourceToolArgs']) optional.append(jobForm.elements[name].closest('label'));
   jobForm.querySelector('button:last-child').before(optional);
-  const scheduleIntro = document.createElement('p'); scheduleIntro.textContent = '예약 진행 상태와 공개 시각을 확인하세요. 시각 변경과 발행은 초안 검토에서 진행합니다.';
-  const scheduleList = document.createElement('div'); scheduleList.id = 'schedule-list'; scheduleList.className = 'pick-list'; pages.get('schedule').append(scheduleIntro, scheduleList);
+  const scheduleSection = document.createElement('section'); scheduleSection.className = 'schedule-history';
+  const scheduleHeading = document.createElement('h2'); scheduleHeading.textContent = '예약·발행 기록';
+  const scheduleIntro = document.createElement('p'); scheduleIntro.textContent = '계정별 예약 진행 상태와 발행 기록을 확인하세요.';
+  const scheduleList = document.createElement('div'); scheduleList.id = 'schedule-list'; scheduleList.className = 'pick-list'; scheduleSection.append(scheduleHeading, scheduleIntro, scheduleList); pages.get('inbox').append(scheduleSection);
   management.open = true; pages.get('settings').append(document.querySelector('#recommended-setup-open'), document.querySelector('#channel-settings-open'), management);
-  workspace.remove();
   const hero = document.querySelector('.hero');
   const heroActions = hero.querySelector('.hero-actions');
   heroActions.append(document.querySelector('#activity-fab'));
@@ -449,7 +457,7 @@ function campaignCard(key, allJobs) {
   const title = document.createElement('strong'); title.textContent = `${allJobs[0].projectName ? `${allJobs[0].projectName} · ` : ''}${excerpt(sourceTitle || allJobs[0].draft?.title || '원본 사본 만료', 55)}`;
   const meta = document.createElement('small'); meta.textContent = `${group.length}개 채널 글${off ? ` (꺼진 채널 ${off}개 제외)` : ''} · 원문 ${new Date(writtenAt(allJobs[0])).toLocaleDateString('ko-KR')} · ${allJobs[0].sources.length}개 출처`;
   const progress = document.createElement('span'); progress.className = 'campaign-progress'; progress.textContent = `${stageLabel}${scheduled ? ` · 예약 ${scheduled}` : ''} · 확인된 발행 ${published}/${group.length}${estimated ? ` · 추정 발행 ${estimated}` : ''}`;
-  item.append(title, meta, progress); item.onclick = () => { selectedCampaignId = key; selectedJobId = null; showPage('detail'); refresh().catch(error => say(error.message)); };
+  item.append(title, meta, progress); item.onclick = () => { selectedCampaignId = key; selectedJobId = null; refresh().catch(error => say(error.message)); };
   return item;
 }
 // Show the first `count` cards and scroll for the rest.
@@ -498,6 +506,14 @@ function channelPick(job) {
   const card = channelCard(job);
   if (!on) { const badge = document.createElement('span'); badge.className = 'channel-off-badge'; badge.textContent = '꺼진 채널'; card.prepend(badge); }
   wrap.append(box, card);
+  if (on && job.status === 'selected') {
+    const generate = button('초안 생성', async () => {
+      selectedJobId = job.id;
+      if (jobTextProvider(job) === 'handoff') await startHandoff(job);
+      else { say('초안을 생성합니다. 오른쪽 작업 버튼에서 진행 상황을 확인하세요.', 300_000); await api('/api/generate', { jobId: job.id, provider: jobTextProvider(job) }); }
+    });
+    generate.classList.add('primary-action', 'channel-generate'); wrap.append(generate);
+  }
   return wrap;
 }
 function renderChannelSelection(group) {
@@ -520,8 +536,35 @@ function channelCard(job) {
   item.append(channel, title, summary, status);
   const planned = job.schedule?.manualPost ? null : job.schedule?.at || job.plannedPublishAt;
   if (planned) { const time = document.createElement('small'); time.className = 'channel-publish-time'; time.textContent = `예약 시각 · ${new Date(planned).toLocaleString('ko-KR')}`; item.append(time); }
-  item.onclick = () => { selectedJobId = job.id; showPage('review'); refresh().catch(error => say(error.message)); };
+  item.onclick = () => { selectedJobId = job.id; refresh().catch(error => say(error.message)); };
   return item;
+}
+function renderAccountSlots(group) {
+  const panel = document.querySelector('#account-slots'); panel.replaceChildren();
+  if (!group.length) return;
+  const heading = document.createElement('h3'); heading.textContent = '계정별 다음 발행 슬롯'; panel.append(heading);
+  const now = new Date();
+  for (const job of group) {
+    const account = cache.registry.accounts.find(item => item.id === job.accountId);
+    if (!account) continue;
+    const card = document.createElement('div'); card.className = `slot-card${job.id === selectedJobId ? ' selected' : ''}`;
+    const name = document.createElement('strong'); name.textContent = `${channelLabels[account.channel] || account.channel} · ${account.handle}`; card.append(name);
+    if (SOCIAL_CHANNELS.includes(account.channel)) { const note = document.createElement('small'); note.textContent = '직접 게시 채널 · 예약 슬롯 없음'; card.append(note); panel.append(card); continue; }
+    const slots = cache.settings.autoSchedule?.accounts?.[account.id]?.slots || [cache.settings.publishTimes?.[account.channel] || '14:20'];
+    const reservations = cache.state.jobs.filter(item => item.accountId === account.id && item.schedule?.at && !['expired', 'published'].includes(item.status));
+    const upcoming = [];
+    for (let day = 0; day < 7; day++) for (const slot of slots) {
+      if (!/^\d{2}:\d{2}$/.test(slot)) continue;
+      const at = new Date(now.getFullYear(), now.getMonth(), now.getDate() + day, Number(slot.slice(0, 2)), Number(slot.slice(3)));
+      if (at > now) upcoming.push(at);
+    }
+    upcoming.sort((a, b) => a - b);
+    const free = upcoming.find(at => !reservations.some(item => Math.abs(Date.parse(item.schedule.at) - at) < 600_000));
+    const freeLabel = document.createElement('small'); freeLabel.textContent = free ? `빈 슬롯 · ${free.toLocaleString('ko-KR')}` : '7일 안에 빈 설정 슬롯 없음'; card.append(freeLabel);
+    const overlapping = reservations.filter((item, index) => reservations.some((other, otherIndex) => index !== otherIndex && Math.abs(Date.parse(item.schedule.at) - Date.parse(other.schedule.at)) < 600_000));
+    if (overlapping.length) { const warning = document.createElement('small'); warning.className = 'slot-overlap'; warning.textContent = `겹치는 예약 ${overlapping.length}건 · ${[...new Set(overlapping.map(item => new Date(item.schedule.at).toLocaleString('ko-KR')))].join(', ')}`; card.append(warning); }
+    panel.append(card);
+  }
 }
 async function importManualImage(job, image) {
   const asset = (cache.registry.assets || []).find(item => item.id === image.assetId);
@@ -677,11 +720,11 @@ async function refresh() {
   if (archivedCampaigns.some(([key]) => key === selectedCampaignId)) archive.open = true;
   const group = campaigns.get(selectedCampaignId) || [];
   const scheduleList = document.querySelector('#schedule-list'); scheduleList.replaceChildren();
-  for (const job of cache.state.jobs.filter(item => item.schedule?.at || item.plannedPublishAt || scheduledStatuses.includes(item.status))) {
+  for (const job of cache.state.jobs.filter(item => item.schedule?.at || item.plannedPublishAt || scheduledStatuses.includes(item.status) || item.status === 'published')) {
     const entry = document.createElement('button'); entry.type = 'button'; entry.className = 'pick-card schedule-card';
     const title = document.createElement('strong'); title.textContent = `${channelName(job.id)} · ${job.draft?.title || '초안 생성 전'}`;
     const detail = document.createElement('span'); detail.textContent = `${displayStatus(job)} · ${job.schedule?.at || job.plannedPublishAt ? new Date(job.schedule?.at || job.plannedPublishAt).toLocaleString('ko-KR') : '시각 미정'}`;
-    entry.append(title, detail); entry.onclick = () => { selectedJobId = job.id; showPage('review'); refresh().catch(error => say(error.message)); }; scheduleList.append(entry);
+    entry.append(title, detail); entry.onclick = () => { selectedJobId = job.id; refresh().catch(error => say(error.message)); }; scheduleList.append(entry);
   }
   if (!scheduleList.children.length) { const empty = document.createElement('p'); empty.className = 'empty'; empty.textContent = '예약된 글이 없습니다. 초안을 검토하고 발행 시각을 정하세요.'; scheduleList.append(empty); }
   const sourceDetail = document.querySelector('#sources'); sourceDetail.replaceChildren();
@@ -699,6 +742,7 @@ async function refresh() {
   for (const source of group[0]?.sources || []) { const block = document.createElement('div'); block.className = 'source-item'; const meta = document.createElement('small'); meta.textContent = `${source.type} · ${source.ref} · ${source.capturedAt ? new Date(source.capturedAt).toLocaleString('ko-KR') : '수집 시각 없음'}`; const pre = document.createElement('pre'); pre.textContent = source.expired ? '보관 기간이 지나 원본 사본이 정리됐습니다.' : source.text; block.append(meta, pre); sourceDetail.append(block); }
   if (!group.some(job => job.id === selectedJobId)) selectedJobId = group.find(job => jobOn(job) && job.status === 'draft' && job.draft?.images?.length)?.id || group.find(jobOn)?.id || group[0]?.id || null;
   rememberSelection();
+  renderAccountSlots(group);
   const channelJobs = document.querySelector('#channel-jobs'); channelJobs.replaceChildren();
   for (const id of [...checkedChannels]) if (!group.some(job => job.id === id && jobOn(job))) checkedChannels.delete(id);
   if (group.length) renderChannelSelection(group);

@@ -35,6 +35,35 @@ try {
   browser = await chromium.launch({ channel: 'msedge', headless: true });
   const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
   await page.goto(launch);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  assert.equal(await page.locator('.review-workspace > .review-column:visible').count(), 3, 'three work areas share the inbox');
+  assert.equal(await page.locator('#account-slots .slot-card').count(), 2, 'account slots appear beside review');
+  assert.match(await page.locator('#account-slots').innerText(), /빈 슬롯/);
+  assert.equal(await page.evaluate(() => {
+    const columns = [...document.querySelectorAll('.review-workspace > .review-column')];
+    return columns[2].getBoundingClientRect().width > columns[0].getBoundingClientRect().width && document.documentElement.scrollWidth <= innerWidth;
+  }), true, 'review is widest and 1440px has no horizontal overflow');
+  await page.screenshot({ path: path.join(os.tmpdir(), 'postgen-three-pane-1440.png'), fullPage: true });
+  await page.route('**/api/state', async route => {
+    const response = await route.fetch(); const body = await response.json();
+    const at = new Date(Date.now() + 86_400_000).toISOString();
+    body.state.jobs[0].status = 'registered'; body.state.jobs[0].schedule = { at };
+    body.state.jobs[1].status = 'registered'; body.state.jobs[1].schedule = { at }; body.state.jobs[1].accountId = body.state.jobs[0].accountId;
+    await route.fulfill({ response, json: body });
+  });
+  await page.reload();
+  assert.match(await page.locator('.slot-overlap').first().innerText(), /겹치는 예약 2건/);
+  await page.unroute('**/api/state');
+  await page.route('**/api/state', async route => {
+    const response = await route.fetch(); const body = await response.json();
+    body.state.jobs[0].status = 'selected'; body.state.jobs[0].draft = null;
+    await route.fulfill({ response, json: body });
+  });
+  await page.reload();
+  await page.locator('.channel-generate').waitFor();
+  assert.equal(await page.locator('.channel-generate').count(), 1, 'channel without draft has a primary generate button');
+  await page.unroute('**/api/state');
+  await page.reload();
   await page.getByRole('button', { name: '원본 상세', exact: true }).click();
   await page.locator('.channel-card').first().waitFor();
   assert.equal(await page.locator('.channel-card').count(), 2);
