@@ -44,7 +44,7 @@ export async function generateHostImage({ request, referencePaths = [], scene, f
   ].join('\n\n');
   const args = ['exec', '--ignore-user-config', '--ephemeral', '--sandbox', 'read-only',
     '--disable', 'shell_tool', '--disable', 'unified_exec',
-    '--disable', 'code_mode', '--disable', 'code_mode_host',
+    '--disable', 'code_mode',
     '--disable', 'multi_agent', '--disable', 'view_image',
     '--disable', 'apps', '--disable', 'plugins',
     '--config', 'web_search="disabled"',
