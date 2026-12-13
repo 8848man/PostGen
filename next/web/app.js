@@ -141,6 +141,7 @@ function handoffImageCard(job, image) {
   const prompt = document.createElement('textarea'); prompt.value = request.prompt; prompt.readOnly = true; prompt.rows = 5; prompt.setAttribute('aria-label', '이미지 AI 앱 요청'); card.append(prompt);
   card.append(button('요청 복사', async () => { try { await navigator.clipboard.writeText(request.prompt); say('이미지 요청을 복사했습니다.'); } catch { prompt.select(); say('Ctrl+C로 복사하세요.'); } }));
   if (request.referencePaths?.length) {
+    card.append(button('참조 그림 폴더 열기', async () => { await api('/api/handoff/image/open-references', { requestId: request.id }); say('열린 폴더의 참조 그림을 AI 앱에 첨부하세요.'); }));
     const references = document.createElement('p'); references.textContent = `첨부할 참조 그림: ${request.referencePaths.map(path => path.split(/[\\/]/).at(-1)).join(', ')}`; card.append(references);
     card.append(button('참조 그림 경로 복사', async () => { await navigator.clipboard.writeText(request.referencePaths.join('\n')); say('참조 그림 경로를 복사했습니다. AI 앱에 파일을 첨부하세요.'); }));
   }
