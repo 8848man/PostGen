@@ -29,6 +29,9 @@ try {
   ]);
   browser = await chromium.launch({ channel: 'msedge', headless: true });
   const page = await browser.newPage();
+  const fixedNow = new Date();
+  fixedNow.setHours(12, 0, 0, 0);
+  await page.clock.setFixedTime(fixedNow);
   await page.route('**/api/activity', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ activities: [] }) }));
   await page.route('**/api/publish-reservation', route => route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: 'Test stops before editor preparation' }) }));
   await page.goto(launch);
@@ -38,6 +41,8 @@ try {
   await page.locator('#channel-settings-open').click();
   await page.locator('[name="publishTime:naver"]').fill('14:20');
   await page.locator('#channel-settings-form button[type="submit"]').click();
+  await page.locator('#channel-settings').waitFor({ state: 'hidden' });
+  await page.waitForFunction(() => cache?.settings?.publishTimes?.naver === '14:20');
   await page.getByRole('button', { name: '원본 상세', exact: true }).click();
   await page.locator('.channel-bulk label input').check();
   await page.getByRole('button', { name: '선택 채널 발행' }).click();
@@ -68,12 +73,17 @@ try {
   assert.equal(await rememberedDialog.locator('input[aria-label="일괄 발행 시각"]').inputValue(), chosenBatchTime);
   assert.equal((await rememberedDialog.locator('input[aria-label$="발행 시각"]').nth(1).inputValue()).slice(-5), '16:30');
   await rememberedDialog.locator('button[type="button"]').last().click();
-  await page.waitForTimeout(500);
+  await rememberedDialog.waitFor({ state: 'hidden' });
+  await page.reload();
+  await page.locator('.channel-bulk label input').waitFor();
   await page.evaluate(() => localStorage.setItem('postgen:last-batch-publish-time', '2020-01-01T16:30'));
+  await page.locator('.channel-bulk label input').check();
   await page.locator('.channel-bulk button').last().click();
   const rolledDialog = page.locator('dialog.publish-time-dialog');
+  await rolledDialog.waitFor();
   assert.equal(await rolledDialog.locator('input[aria-label="일괄 발행 시각"]').inputValue(), chosenBatchTime);
   await rolledDialog.locator('button[type="button"]').last().click();
+  await rolledDialog.waitFor({ state: 'hidden' });
   await page.getByRole('button', { name: '설정', exact: true }).click();
   await page.locator('#channel-settings-open').click();
   await page.getByRole('switch', { name: '발행 시각 자동 배정 (기본 꺼짐)' }).check();
@@ -89,6 +99,9 @@ try {
   await autoDialog.getByText(/사람이 정한 기존 시각/).waitFor();
   assert.match(await autoDialog.textContent(), /사람이 정한 기존 시각/);
   await autoDialog.getByRole('button', { name: '취소' }).click();
+  await autoDialog.waitFor({ state: 'hidden' });
+  await page.reload();
+  await page.locator('.channel-bulk label input').check();
   await page.route('**/api/auto-schedule/preview', route => route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: '미리보기 서비스에 연결할 수 없습니다.' }) }));
   await page.getByRole('button', { name: '선택 채널 발행' }).click();
   const failedDialog = page.getByRole('dialog', { name: '발행 시각 선택' });
