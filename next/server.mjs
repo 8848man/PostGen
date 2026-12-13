@@ -25,6 +25,7 @@ import { planAutoSchedule } from './auto-schedule.mjs';
 import { codexModelOptions } from './codex-models.mjs';
 import { generateJobDraft } from './draft-job.mjs';
 import { prepareHandoffRequest, acceptHandoffResult, textProvider } from './provider-ports.mjs';
+import { prepareReferenceFolder, openReferenceFolder, removeReferenceFolder } from './handoff-references.mjs';
 import { isSocialChannel, SOCIAL_CHANNELS } from '../skill/postgen/scripts/channel-rules.mjs';
 import { averageImageMs, recordImageDuration } from './image-timing.mjs';
 import { recommendedSetup } from './recommended-setup.mjs';
@@ -194,6 +195,7 @@ const server = http.createServer(async (req, res) => {
         return next;
       }); }
       catch (error) { await discardGeneratedImage(storedPath); throw error; }
+      try { removeReferenceFolder(request.id); } catch (error) { process.stderr.write(`Reference folder cleanup failed: ${error.message}\n`); }
       return json(res, 200, { state });
     }
     const input = await inputJson(req);
@@ -306,6 +308,7 @@ const server = http.createServer(async (req, res) => {
       if (job?.status !== 'draft' || job.imageProvider !== 'handoff' || !job.draft.imagePlanApproved || !image || image.pendingPath || image.generatedPath) throw new Error('이미지 넘기기를 시작할 수 없습니다.');
       const existing = job.imageRequests?.[image.id];
       if (existing?.status === 'open' && existing.draftRevision === job.draft.revision && Date.parse(existing.expiresAt) > Date.now()) return json(res, 200, { request: existing });
+      if (existing) { try { removeReferenceFolder(existing.id); } catch (error) { process.stderr.write(`Reference folder cleanup failed: ${error.message}\n`); } }
       const standard = imageRequest(job.draft.standard, { position: `본문 ${image.afterParagraph}번째 문단 뒤`, scene: image.description, kind: image.kind });
       const id = crypto.randomUUID();
       const request = { id, jobId: job.id, imageId: image.id, provider: 'handoff', port: 'image', stage: 'image', status: 'open', draftRevision: job.draft.revision,
@@ -317,6 +320,17 @@ const server = http.createServer(async (req, res) => {
       next.revision = current.revision + 1;
       saveState(next, current.revision);
       return json(res, 200, { request });
+    }
+    if (url.pathname === '/api/handoff/image/open-references') {
+      const current = loadState();
+      const job = current.jobs.find(item => Object.values(item.imageRequests || {}).some(request => request.id === input.requestId));
+      const request = job && Object.values(job.imageRequests || {}).find(item => item.id === input.requestId);
+      if (!request || request.status !== 'open' || Date.parse(request.expiresAt) <= Date.now() || job.status !== 'draft' || job.imageProvider !== 'handoff' || !job.draft.imagePlanApproved || request.draftRevision !== job.draft.revision) throw new Error('이미지 요청이 바뀌었습니다. 다시 복사해 주세요.');
+      const image = job.draft.images.find(item => item.id === request.imageId);
+      if (!image || image.pendingPath || image.generatedPath) throw new Error('이미지 요청이 바뀌었습니다. 다시 복사해 주세요.');
+      const folder = prepareReferenceFolder(request);
+      await openReferenceFolder(folder);
+      return json(res, 200, { opened: true });
     }
     if (url.pathname === '/api/generate') {
       const job = loadState().jobs.find(item => item.id === input.jobId);
