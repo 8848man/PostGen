@@ -695,6 +695,10 @@ export function naverReservationListCount(text, title, at) {
   if (!lines.some(line => line.includes('예약 발행'))) return 0;
   return lines.filter((line, index) => line === title.trim() && lines[index + 1] && reservationReceiptMatches(`예약 ${line} ${lines[index + 1]}`, title, at)).length;
 }
+export function naverReservationListDiagnostics(text, title, at) {
+  const lines = String(text).replace(/\r\n/g, '\n').split('\n').map(line => line.trim()).filter(Boolean);
+  return `list lines ${lines.length}, heading ${lines.some(line => line.includes('예약 발행'))}, exact title lines ${lines.filter(line => line === title.trim()).length}, matching time lines ${lines.filter(line => reservationReceiptMatches(`예약 ${title} ${line}`, title, at)).length}`;
+}
 
 // Find the submit control in the reservation panel, even if the editor adds
 // another "발행" button elsewhere or changes DOM order while the panel is open.
@@ -776,8 +780,9 @@ export async function recheckPlatformReservation(job) {
       return tistoryRecheckResult(await readTistoryPostList(context, job.accountHandle), job);
     }
     const listUrl = `https://blog.naver.com/${job.accountHandle}?Redirect=Write&`;
-    const count = naverReservationListCount(await readNaverReservationList(context, job.accountHandle), job.draft.title, job.schedule.at);
-    if (count !== 1) return { verified: false, count, reason: count === 0 ? 'Approved title and Seoul time are not in the Naver reservation list' : `Naver reservation list has ${count} entries with the approved title and time; remove duplicates on the platform` };
+    const listText = await readNaverReservationList(context, job.accountHandle);
+    const count = naverReservationListCount(listText, job.draft.title, job.schedule.at);
+    if (count !== 1) return { verified: false, count, reason: count === 0 ? `Approved title and Seoul time are not in the Naver reservation list (${naverReservationListDiagnostics(listText, job.draft.title, job.schedule.at)})` : `Naver reservation list has ${count} entries with the approved title and time; remove duplicates on the platform` };
     return { verified: true, count, accountHandle: job.accountHandle, publishAt: job.schedule.at, evidence: 'Re-check: Naver editor reservation list shows exactly one entry with the approved title and exact Seoul publication time', remoteId: null, reservationUrl: listUrl };
   } finally {
     if (!cdpEndpoint) await context.close();
@@ -831,16 +836,17 @@ export async function submitPlatformReservation(sessionId, job, beforeSubmit = a
   for (let attempt = 0; attempt < 30 && candidate === before; attempt++) { await new Promise(resolve => setTimeout(resolve, 500)); candidate = currentUrl(); }
   if (job.channel === 'naver') {
     // After submitting, Naver shows the post list, which has no reservation time. The editor's reservation list does.
-    let listedAfter = 0;
+    let listedAfter = 0, listText = '';
     try {
       for (let attempt = 0; attempt < 3; attempt++) {
-        listedAfter = naverReservationListCount(await readNaverReservationList(session.context, job.accountHandle), job.draft.title, job.schedule.at);
+        listText = await readNaverReservationList(session.context, job.accountHandle);
+        listedAfter = naverReservationListCount(listText, job.draft.title, job.schedule.at);
         if (listedAfter !== listedBefore || attempt === 2) break;
         await session.page.waitForTimeout(2000);
       }
     }
     catch (error) { return { verified: false, reason: `Naver reservation list could not be read (${error.message}); inspect platform before retrying`, candidateUrl: candidate }; }
-    if (listedAfter !== listedBefore + 1) return { verified: false, reason: `Naver reservation list does not show one new entry with the approved title and exact Seoul time (before ${listedBefore}, after ${listedAfter}); inspect platform before retrying`, candidateUrl: candidate };
+    if (listedAfter !== listedBefore + 1) return { verified: false, reason: `Naver reservation list does not show one new entry with the approved title and exact Seoul time (before ${listedBefore}, after ${listedAfter}; ${naverReservationListDiagnostics(listText, job.draft.title, job.schedule.at)}); inspect platform before retrying`, candidateUrl: candidate };
     const logNo = (() => { try { return new URL(candidate).searchParams.get('logNo'); } catch { return null; } })();
     return { verified: true, accountHandle: job.accountHandle, publishAt: job.schedule.at, evidence: 'Naver editor reservation list gained one entry with the approved title and exact Seoul publication time', remoteId: logNo, reservationUrl: channels.naver(new URL(candidate).hostname) ? candidate : null };
   }

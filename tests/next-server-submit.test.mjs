@@ -18,10 +18,10 @@ test('post-submit adapter failure becomes unknown, and restart recovers interrup
     ]);
     const address = new URL(launch);
     const token = new URLSearchParams(address.hash.slice(1)).get('token');
-    return async (route, value) => {
+    return async (route, value, expectedStatus = 200) => {
       const response = await fetch(`${address.origin}${route}`, { method: value ? 'POST' : 'GET', headers: { 'x-postgen-token': token, ...(value ? { 'Content-Type': 'application/json', Origin: address.origin } : {}) }, body: value ? JSON.stringify(value) : undefined });
       const data = await response.json();
-      assert.equal(response.status, 200, `${route}: ${data.error}`);
+      assert.equal(response.status, expectedStatus, `${route}: ${data.error}`);
       return data;
     };
   }
@@ -46,6 +46,11 @@ test('post-submit adapter failure becomes unknown, and restart recovers interrup
     assert.equal(failed.state.jobs[0].submission.outcome, 'unknown');
     assert.match(failed.state.jobs[0].automationError.message, /failed after submit/);
     assert.equal(loadState(file).jobs[0].status, 'unknown');
+
+    const publication = await api('/api/publication', { jobId: id, publication: { postUrl: 'not-a-public-url' } }, 400);
+    assert.match(publication.error, /Scheduled publication time has not passed/);
+    assert.equal(loadState(file).jobs[0].automationError.step, 'publication-verify');
+    assert.match(loadState(file).jobs[0].automationError.message, /Scheduled publication time has not passed/);
 
     state = loadState(file);
     const before = state.revision;
