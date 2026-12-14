@@ -162,6 +162,21 @@ try {
   await page.setViewportSize({ width: 1440, height: 900 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, 'review fits at 1440px');
   await page.unroute('**/api/state');
+  await page.route('**/api/state', async route => {
+    const response = await route.fetch(); const body = await response.json();
+    const job = body.state.jobs[0];
+    job.status = 'published';
+    job.schedule = { at: new Date(Date.now() - 60_000).toISOString() };
+    job.publication = { source: 'implicit', postUrl: null, at: new Date().toISOString() };
+    job.automationError = { step: 'publication-verify', stage: 'publication-verify', message: 'Public URL check failed', at: new Date().toISOString() };
+    await route.fulfill({ response, json: body });
+  });
+  await page.goto(`${launch}&job=${state.jobs[0].id}&page=review`);
+  await page.reload();
+  assert.equal(await page.locator('.advanced-actions').evaluate(element => element.open), false);
+  assert.equal(await page.locator('.publication-actions').getByRole('button', { name: '공개 URL 확인·기록' }).isVisible(), true);
+  assert.match(await page.locator('.automation-error').innerText(), /Public URL check failed/);
+  await page.unroute('**/api/state');
   await page.route('**/api/state', async route => { const response = await route.fetch(); const body = await response.json(); body.state.jobs = []; body.registry.accounts = []; await route.fulfill({ response, json: body }); });
   await page.reload();
   await page.getByRole('button', { name: '작업함', exact: true }).click();

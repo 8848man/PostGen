@@ -557,7 +557,8 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/review-changes') return json(res, 200, { state: mutateState(current => approveEditorChanges(current, input.jobId, { factsAndLinksReviewed: input.factsAndLinksReviewed === true })) });
     if (url.pathname === '/api/browser/read') return json(res, 200, { editor: await readEditorSession(input.sessionId) });
     if (url.pathname === '/api/review') return json(res, 200, { state: mutateState(current => reviewPreparation(current, input.jobId, input.editor)) });
-    if (url.pathname === '/api/publication') return json(res, 200, { state: mutateState(current => recordPublication(current, input.jobId, input.publication)) });
+    if (url.pathname === '/api/publication') return await withAutomationRecord(input.jobId, 'publication-verify', async () =>
+      json(res, 200, { state: mutateState(current => recordPublication(current, input.jobId, input.publication)) }));
     if (url.pathname === '/api/publication/manual') return json(res, 200, { state: mutateState(current => markManualPublication(current, input.jobId)) });
     if (url.pathname === '/api/publication/implicit/undo') return json(res, 200, { state: mutateState(current => declineImplicitPublication(current, input.jobId)) });
     if (url.pathname === '/api/publication/manual/undo') return json(res, 200, { state: mutateState(current => unmarkManualPublication(current, input.jobId)) });

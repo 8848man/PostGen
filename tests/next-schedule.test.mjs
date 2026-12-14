@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { seoulScheduleParts, reservationReceiptMatches, naverReservationListCount, tistoryReservationEntries, tistoryRecheckResult, stage, firstLineDifference } from '../next/browser-adapter.mjs';
+import { seoulScheduleParts, reservationReceiptMatches, naverReservationListCount, naverReservationListDiagnostics, tistoryReservationEntries, tistoryRecheckResult, stage, firstLineDifference } from '../next/browser-adapter.mjs';
 
 test('automation stage brings the editor to front and tags failures with the step name', async () => {
   const calls = [];
@@ -59,4 +59,5 @@ test('Naver reservation list matches title and time within the same entry', () =
   assert.equal(naverReservationListCount(`예약 발행 글\n${title}\n2026.11.18 09:00\n${title}\n2026.11.18 09:00`, title, at), 2);
   assert.equal(naverReservationListCount('', title, at), 0);
   assert.equal(naverReservationListCount(`${title}\n2026.11.18 09:00`, title, at), 0);
+  assert.match(naverReservationListDiagnostics(`${title}\n2026.11.18 09:00`, title, at), /heading false, exact title lines 1, matching time lines 1/);
 });
