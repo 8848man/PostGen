@@ -839,6 +839,13 @@ async function refresh() {
           placement.append(select);
           block.append(placement);
         }
+        const lastFailure = image.generationHistory?.at(-1)?.failure;
+        if (lastFailure) {
+          const failure = document.createElement('p');
+          failure.className = 'image-generation-failure';
+          failure.textContent = `이미지 생성 실패 (${lastFailure.stage}): ${lastFailure.reason} · 시도 ${image.generationAttempts || 0}회`;
+          block.append(failure);
+        }
         const visibleCheck = image.pendingPath ? image.pendingCheck : image.check;
         if (job.status === 'draft' && job.draft.imagePlanApproved && job.imageProvider === 'handoff' && !image.pendingPath && !image.generatedPath) block.append(handoffImageCard(job, image));
         if (visibleCheck?.passed === false) { const check = document.createElement('p'); check.textContent = `자동 점검 실패: ${visibleCheck.reason}${visibleCheck.manualAccepted ? ' · 수동 승인됨' : ''}`; block.append(check); }

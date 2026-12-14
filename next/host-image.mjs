@@ -66,5 +66,5 @@ export async function generateHostImage({ request, referencePaths = [], scene, f
   // Some CLI builds exit nonzero after a tool-policy warning even when the image turn completed.
   // Accept only a completed turn with a real file scoped to that new thread.
   try { return imageRunResult(output.stdout, { codexHome }); }
-  catch (error) { throw new Error(`Codex image generation failed: ${error.message}${output.code ? ` (exit ${output.code})` : ''}. ${String(output.stderr || '').slice(-500)}`); }
+  catch (error) { throw new Error(`Codex image generation failed: ${redactSensitiveText(error.message)}${output.code ? ` (exit ${output.code})` : ''}. ${redactSensitiveText(String(output.stderr || '').slice(-500))}`); }
 }

@@ -360,6 +360,14 @@ export function recordImageCandidate(state, id, imageId, pendingPath, attempts) 
     image.generationHistory = [...(image.generationHistory || []), ...attempts.map(attempt => ({ at: new Date().toISOString(), ...attempt }))];
   });
 }
+export function recordImageGenerationFailure(state, id, imageId, attempts) {
+  return change(state, id, ['draft'], job => {
+    const image = job.draft?.images.find(item => item.id === imageId);
+    if (!image || !Array.isArray(attempts) || !attempts.length || !attempts.at(-1).failure) throw new Error('Invalid image generation failure');
+    image.generationAttempts = (image.generationAttempts || 0) + attempts.length;
+    image.generationHistory = [...(image.generationHistory || []), ...attempts.map(attempt => ({ at: new Date().toISOString(), ...attempt }))];
+  });
+}
 export function recordReplacementCandidate(state, id, imageId, previousPath, pendingPath, attempts) {
   return change(state, id, ['draft'], job => {
     if (!job.draft?.imagePlanApproved || job.imageProvider !== 'codex') throw new Error('Codex image plan is not approved');
