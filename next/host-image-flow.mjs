@@ -11,8 +11,24 @@ export async function runImageAttempts(input, { remaining, autoCheck }, deps = {
   const attempts = [];
   let feedback = '';
   for (let index = 0; index < remaining; index++) {
-    const generated = await generate({ ...input, feedback });
-    const storedPath = await importImage(generated.path);
+    let generated;
+    let storedPath;
+    try {
+      generated = await generate({ ...input, feedback });
+    } catch (error) {
+      attempts.push({ failure: { stage: 'host', reason: redactSensitiveText(String(error.message).slice(0, 400)) } });
+      if (index + 1 < Math.min(remaining, 2)) { feedback = attempts.at(-1).failure.reason; continue; }
+      error.attempts = attempts;
+      throw error;
+    }
+    try {
+      storedPath = await importImage(generated.path);
+    } catch (error) {
+      attempts.push({ usage: generated.usage, imageUsage: generated.imageUsage, failure: { stage: 'import', reason: redactSensitiveText(String(error.message).slice(0, 400)) } });
+      if (index + 1 < Math.min(remaining, 2)) { feedback = attempts.at(-1).failure.reason; continue; }
+      error.attempts = attempts;
+      throw error;
+    }
     let verdict = null;
     let checkUsage = null;
     if (autoCheck) {

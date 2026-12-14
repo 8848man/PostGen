@@ -9,7 +9,7 @@ import { postingUrlFor, validatePostingUrl, loginUrlFor, checkLoginStatus, openI
 import { createActivityLog, TRACKED_ROUTES } from './activity.mjs';
 import { discover } from '../skill/postgen/scripts/collect.mjs';
 import { collectSelected } from './sources.mjs';
-import { republishJob, createCampaign, recordModelUsage, setDraftEvaluation, loadState, saveState, acquireDraftLock, releaseDraftLock, setDraft, approveImagePlan, setTextProvider, setImageProvider, setImagePosition, removeImageSuggestion, attachGeneratedImage, recordImageCandidate, recordReplacementCandidate, confirmImageCandidate, discardImageCandidate, acceptImageCheck, approveDraft, reviewDraft, publishDraftReservation, scheduleJob, rescheduleExpired, refreshDue, startPreparation, reviewPreparation, approveEditorChanges, beginScheduleSubmission, markScheduleUnknown, confirmPlatformSchedule, confirmUnknownSchedule, recordPublication, declineImplicitPublication, recordAutomationError, markManualPublication, unmarkManualPublication, cancelJob, retryPublication, pruneOldSources, restoreRetainedSources, archiveStaleCampaigns, setCampaignArchived } from './core.mjs';
+import { republishJob, createCampaign, recordModelUsage, setDraftEvaluation, loadState, saveState, acquireDraftLock, releaseDraftLock, setDraft, approveImagePlan, setTextProvider, setImageProvider, setImagePosition, removeImageSuggestion, attachGeneratedImage, recordImageCandidate, recordImageGenerationFailure, recordReplacementCandidate, confirmImageCandidate, discardImageCandidate, acceptImageCheck, approveDraft, reviewDraft, publishDraftReservation, scheduleJob, rescheduleExpired, refreshDue, startPreparation, reviewPreparation, approveEditorChanges, beginScheduleSubmission, markScheduleUnknown, confirmPlatformSchedule, confirmUnknownSchedule, recordPublication, declineImplicitPublication, recordAutomationError, markManualPublication, unmarkManualPublication, cancelJob, retryPublication, pruneOldSources, restoreRetainedSources, archiveStaleCampaigns, setCampaignArchived } from './core.mjs';
 import { evaluateDraft } from './evaluate.mjs';
 import { loadAssetsStandard, imageRequest, standardTask } from './assets-standard.mjs';
 import { normalizeUsage, summarizeUsage, describeUsage } from './usage.mjs';
@@ -94,7 +94,12 @@ async function generateOneImage(jobId, imageId) {
   if (image.assetId && !asset) throw new Error('Selected asset unavailable');
   const request = imageRequest(job.draft.standard, { position: `본문 ${image.afterParagraph}번째 문단 뒤`, scene: image.description, kind: image.kind });
   const startedAt = Date.now();
-  const result = await runImageAttempts({ request, referencePaths: [...(request?.referencePaths || []), ...(asset ? [asset.storedPath] : [])], scene: image.description, model: settings.codexImageModel }, { remaining, autoCheck: settings.autoImageCheck });
+  let result;
+  try { result = await runImageAttempts({ request, referencePaths: [...(request?.referencePaths || []), ...(asset ? [asset.storedPath] : [])], scene: image.description, model: settings.codexImageModel }, { remaining, autoCheck: settings.autoImageCheck }); }
+  catch (error) {
+    if (error.attempts?.length) mutateState(current => recordImageGenerationFailure(current, job.id, image.id, error.attempts));
+    throw error;
+  }
   recordImageDuration((Date.now() - startedAt) / Math.max(1, result.attempts.length));
   let state;
   try { state = mutateState(current => recordImageCandidate(current, job.id, image.id, result.storedPath, result.attempts)); }
@@ -419,7 +424,7 @@ const server = http.createServer(async (req, res) => {
         for (const imageId of entry.images) {
           activity.progress(res.activityId, { done, total, detail: `이미지 ${done + 1}/${total} 생성 중` });
           try { await generateOneImage(entry.jobId, imageId); results[index].generated++; }
-          catch (error) { results[index].error = error.message; done += entry.images.length - results[index].generated; break; }
+          catch (error) { results[index].error = [results[index].error, `${imageId}: ${error.message}`].filter(Boolean).join('; '); }
           done++;
         }
       }
@@ -442,7 +447,12 @@ const server = http.createServer(async (req, res) => {
       const request = imageRequest(job.draft.standard, { position: `본문 ${image.afterParagraph}번째 문단 뒤`, scene: image.description, kind: image.kind });
       const referencePaths = [...(request?.referencePaths || []), ...(asset ? [asset.storedPath] : [])];
       if (new Set([...referencePaths, previousPath]).size > 5) throw new Error('Image attachments exceed the five-image host limit');
-      const result = await runImageAttempts({ request, referencePaths, scene: image.description, previousImagePath: previousPath, revisionInstructions: instructions, model: settings.codexImageModel }, { remaining, autoCheck: settings.autoImageCheck });
+      let result;
+      try { result = await runImageAttempts({ request, referencePaths, scene: image.description, previousImagePath: previousPath, revisionInstructions: instructions, model: settings.codexImageModel }, { remaining, autoCheck: settings.autoImageCheck }); }
+      catch (error) {
+        if (error.attempts?.length) mutateState(current => recordImageGenerationFailure(current, job.id, image.id, error.attempts.map(attempt => ({ ...attempt, revisionInstructions: instructions }))));
+        throw error;
+      }
       let state;
       const attempts = result.attempts.map(attempt => ({ ...attempt, revisionInstructions: instructions }));
       try { state = mutateState(current => recordReplacementCandidate(current, job.id, image.id, previousPath, result.storedPath, attempts)); }
