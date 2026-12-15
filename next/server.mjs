@@ -19,6 +19,7 @@ import { runImageAttempts } from './host-image-flow.mjs';
 import { loadConnectors, registerConnector, inspectConnector, approveConnector } from './connectors.mjs';
 import { readConnectedSource, prepareWithMcp, registerScheduledWithMcp, tagsNeedBrowser } from './mcp-client.mjs';
 import { openEditor, resumeEditorSession, readEditorSession, submitPlatformReservation, recheckPlatformReservation } from './browser-adapter.mjs';
+import { startPostingChrome, stopPostingChrome, stopManagedPostingChrome } from './posting-chrome.mjs';
 import { loadSettings, updateSettings, channelEnabled } from './settings.mjs';
 import { setPlannedPublishTime, undoAutoSchedule } from './core.mjs';
 import { planAutoSchedule } from './auto-schedule.mjs';
@@ -158,6 +159,8 @@ async function registerBrowserReservation(jobId, sessionId) {
     if (!submitting) return { result: { verified: false, reason: String(failure.message).slice(0,300), notSubmitted: true }, state: mutateState(current => recordAutomationError(current, jobId, failure)) };
     const state = mutateState(current => recordAutomationError(markScheduleUnknown(current, jobId, failure.message), jobId, failure));
     return { result: { verified: false, reason: String(error.message).slice(0,300) }, state };
+  } finally {
+    await stopPostingChrome(jobId);
   }
 }
 const server = http.createServer(async (req, res) => {
@@ -514,7 +517,11 @@ const server = http.createServer(async (req, res) => {
       return await withAutomationRecord(input.jobId, 'prepare-browser', async () => {
         const account = loadRegistry().accounts.find(item => item.id === job?.accountId);
         if (job?.status !== 'preparing' || !account) throw new Error('Job is not preparing');
-        const result = await openEditor({ ...job, channel: account.channel }, input.editorUrl || editorUrlFor(account), input.mapping || null);
+        const managedChrome = process.env.POSTGEN_BROWSER_CDP_ENDPOINT === 'http://127.0.0.1:9333';
+        if (managedChrome) await startPostingChrome(job.id);
+        let result;
+        try { result = await openEditor({ ...job, channel: account.channel }, input.editorUrl || editorUrlFor(account), input.mapping || null); }
+        catch (error) { if (managedChrome) await stopPostingChrome(job.id); throw error; }
         if (result.loginRequired) return json(res, 200, { ...result, state: recordAutomationStop(job.id, 'prepare-browser', '로그인 대기', result.message) });
         const state = mutateState(current => reviewPreparation(current, job.id, result.editor));
         return json(res, 200, { ...result, state });
@@ -525,7 +532,9 @@ const server = http.createServer(async (req, res) => {
       return await withAutomationRecord(input.jobId, 'prepare-browser', async () => {
         const account = loadRegistry().accounts.find(item => item.id === job?.accountId);
         if (job?.status !== 'preparing' || !account) throw new Error('Job is not preparing');
-        const result = await resumeEditorSession(input.sessionId, { ...job, channel: account.channel });
+        let result;
+        try { result = await resumeEditorSession(input.sessionId, { ...job, channel: account.channel }); }
+        catch (error) { await stopPostingChrome(job.id); throw error; }
         const state = mutateState(current => reviewPreparation(current, job.id, result.editor));
         return json(res, 200, { ...result, state });
       });
@@ -544,7 +553,11 @@ const server = http.createServer(async (req, res) => {
       const account = loadRegistry().accounts.find(item => item.id === job?.accountId);
       if (job?.status !== 'unknown' || !account) throw new Error('Only an uncertain reservation can be re-checked');
       return await withAutomationRecord(job.id, 'registration-recheck', async () => {
-        const result = await recheckPlatformReservation({ ...job, channel: account.channel });
+        const managedChrome = process.env.POSTGEN_BROWSER_CDP_ENDPOINT === 'http://127.0.0.1:9333';
+        if (managedChrome) await startPostingChrome(job.id);
+        let result;
+        try { result = await recheckPlatformReservation({ ...job, channel: account.channel }); }
+        finally { if (managedChrome) await stopPostingChrome(job.id); }
         const state = result.verified ? mutateState(current => confirmUnknownSchedule(current, job.id, result)) : recordAutomationStop(job.id, 'registration-recheck', '예약 목록 확인', result.reason || 'Reservation not verified');
         return json(res, 200, { result, state });
       });
@@ -569,10 +582,10 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/review') return json(res, 200, { state: mutateState(current => reviewPreparation(current, input.jobId, input.editor)) });
     if (url.pathname === '/api/publication') return await withAutomationRecord(input.jobId, 'publication-verify', async () =>
       json(res, 200, { state: mutateState(current => recordPublication(current, input.jobId, input.publication)) }));
-    if (url.pathname === '/api/publication/manual') return json(res, 200, { state: mutateState(current => markManualPublication(current, input.jobId)) });
+    if (url.pathname === '/api/publication/manual') { const state = mutateState(current => markManualPublication(current, input.jobId)); await stopPostingChrome(input.jobId); return json(res, 200, { state }); }
     if (url.pathname === '/api/publication/implicit/undo') return json(res, 200, { state: mutateState(current => declineImplicitPublication(current, input.jobId)) });
     if (url.pathname === '/api/publication/manual/undo') return json(res, 200, { state: mutateState(current => unmarkManualPublication(current, input.jobId)) });
-    if (url.pathname === '/api/cancel') return json(res, 200, { state: mutateState(current => cancelJob(current, input.jobId)) });
+    if (url.pathname === '/api/cancel') { const state = mutateState(current => cancelJob(current, input.jobId)); await stopPostingChrome(input.jobId); return json(res, 200, { state }); }
     if (url.pathname === '/api/publication/republish') {
       const job = loadState().jobs.find(item => item.id === input.jobId);
       const channel = loadRegistry().accounts.find(item => item.id === job?.accountId)?.channel || null;
@@ -581,6 +594,10 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/publication/retry') return json(res, 200, { state: mutateState(current => retryPublication(current, input.jobId)) });
     return json(res, 404, { error: 'Not found' });
   } catch (error) { return json(res, 400, { error: String(error.message || error).slice(0, 500) }); }
+});
+
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => {
+  stopManagedPostingChrome().finally(() => server.close());
 });
 
 server.listen(0, '127.0.0.1', () => {

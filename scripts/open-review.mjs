@@ -92,12 +92,9 @@ export function startReview({ noBrowser = false, root = projectRoot, env = proce
     console.log('PostGen을 사용하는 동안 이 창을 열어 두세요. 종료하려면 Ctrl+C를 누르세요.');
     if (noBrowser) return;
     if (process.platform !== 'win32') { console.error('위 검토 화면 주소를 브라우저에서 여세요.'); return; }
-    const shortcut = path.join(os.homedir(), 'Desktop', '포스팅용 크롬.lnk');
-    if (!fs.existsSync(shortcut)) { console.error(`바탕화면에서 '포스팅용 크롬' 바로가기를 찾지 못했습니다: ${shortcut}. 우선 위 주소를 브라우저에 붙여 넣어 검토하세요. 예약 등록을 하려면 next/README.md의 '포스팅용 크롬 연결'을 따라 바로가기를 준비하세요.`); return; }
-    const quote = value => `'${value.replaceAll("'", "''")}'`;
-    const browser = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `Start-Process -FilePath ${quote(shortcut)} -ArgumentList ${quote(url)} -WindowStyle Normal`], { stdio: 'ignore', windowsHide: true });
-    browser.on('error', error => console.error(`포스팅용 크롬을 열지 못했습니다: ${error.message}. 위 검토 화면 주소를 브라우저에 붙여 넣으세요.`));
-    browser.on('exit', code => { if (code) console.error(`포스팅용 크롬을 열지 못했습니다(종료 코드 ${code}). 위 검토 화면 주소를 브라우저에 붙여 넣으세요.`); });
+    const browser = spawn('rundll32.exe', ['url.dll,FileProtocolHandler', url], { stdio: 'ignore', windowsHide: true });
+    browser.on('error', error => console.error(`기본 브라우저를 열지 못했습니다: ${error.message}. 위 검토 화면 주소를 평소 브라우저에 붙여 넣으세요.`));
+    browser.on('exit', code => { if (code) console.error(`기본 브라우저를 열지 못했습니다(종료 코드 ${code}). 위 검토 화면 주소를 평소 브라우저에 붙여 넣으세요.`); });
     browser.unref();
   });
   server.stderr.on('data', part => process.stderr.write(part));
