@@ -726,7 +726,19 @@ async function refresh() {
   if (rememberedJob) selectedCampaignId = rememberedJob.campaignId || rememberedJob.id;
   if (!campaigns.has(selectedCampaignId)) selectedCampaignId = activeCampaigns.find(([, group]) => group.some(job => job.status === 'draft' && job.draft?.images?.length))?.[0] || activeCampaigns.find(([, group]) => group.some(job => job.status === 'draft'))?.[0] || activeCampaigns[0]?.[0] || sortedCampaigns[0]?.[0] || null;
   const campaignList = document.querySelector('#campaigns'); campaignList.replaceChildren(...activeCampaigns.map(([key, group]) => campaignCard(key, group)));
-  if (!activeCampaigns.length) { const empty = document.createElement('p'); empty.className = 'empty'; empty.textContent = archivedCampaigns.length ? '진행 중인 원본이 없습니다. 지난 원본은 아래 창고에 있습니다.' : '등록된 원본이 없습니다. 설정에서 계정을 추가하고 새 원본을 만드세요.'; campaignList.append(empty); }
+  if (!activeCampaigns.length) {
+    const empty = document.createElement('p'); empty.className = 'empty';
+    empty.textContent = archivedCampaigns.length ? '진행 중인 원본이 없습니다. 지난 원본은 아래 창고에 있습니다.' : '등록된 원본이 없습니다. 설정에서 계정을 추가하고 새 원본을 만드세요.';
+    campaignList.append(empty);
+    if (!cache.registry.accounts.length) {
+      const addAccount = button('계정 추가', () => {
+        showPage('settings');
+        document.querySelector('#account [name="handle"]').focus();
+      });
+      addAccount.classList.add('page-cta');
+      campaignList.append(addAccount);
+    }
+  }
   limitVisibleCards(campaignList, VISIBLE_SOURCES);
   const archive = document.querySelector('#archive');
   archive.hidden = archivedCampaigns.length === 0;
