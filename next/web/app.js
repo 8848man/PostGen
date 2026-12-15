@@ -314,6 +314,19 @@ async function publishChecked(jobs) {
 function rememberSelection() { const params = new URLSearchParams({ token }); if (selectedJobId) params.set('job', selectedJobId); params.set('page', currentPage); history.replaceState(null, '', `#${params}`); }
 const statusLabels = { selected: '원본 등록', draft: '초안 검토', approved: '승인됨', awaiting_registration: '예약 준비', preparing: '편집기 준비', review_required: '변경 재검토', ready_to_register: '등록 대기', submitting: '예약 등록 중', registered: '예약 등록됨', verification_due: '공개 확인 필요', published: '발행 확인됨', unknown: '등록 결과 불명확', expired: '예약 만료', cancelled: '취소됨', failed: '실패' };
 const hasDraftStandard = job => !!(job.draft?.standard?.set && /^[0-9a-f]{64}$/.test(job.draft.standard.sha256 || ''));
+function statusTone(job) {
+  if (job.status === 'published' && job.publication?.source === 'implicit') return 'warning';
+  if (['registered', 'published'].includes(job.status)) return 'confirmed';
+  if (['unknown', 'verification_due', 'review_required'].includes(job.status)) return 'warning';
+  if (['failed', 'expired'].includes(job.status)) return 'failed';
+  return '';
+}
+function statusBadge(job) {
+  const badge = document.createElement('em');
+  badge.className = `status-badge ${statusTone(job)}`.trim();
+  badge.textContent = displayStatus(job);
+  return badge;
+}
 const displayStatus = job => job.status === 'published' && job.publication?.source === 'manual' ? '수동 발행 표시' : job.status === 'published' && job.publication?.source === 'implicit' ? '추정 발행 (공개 확인 필요)' :job.status === 'draft' && !hasDraftStandard(job) ? '표준 미검증' : statusLabels[job.status] || '상태 확인 필요';
 const confirmedPublished = job => job.status === 'published' && job.publication?.source !== 'implicit';
 function inputDialog(title, fields, note = '') {
@@ -533,6 +546,7 @@ function channelCard(job) {
   const summary = document.createElement('span');
   summary.textContent = excerpt(job.draft?.body || '등록된 원본으로 글을 생성할 수 있습니다.', 180);
   const status = document.createElement('em');
+  status.className = `status-badge ${statusTone(job)}`.trim();
   status.textContent = job.status === 'draft' && !hasDraftStandard(job) ? displayStatus(job) : job.review ? (job.review.decision === 'rejected' ? '반려됨' : '개선 요청') : displayStatus(job);
   item.append(channel, title, summary, status);
   const planned = job.schedule?.manualPost ? null : job.schedule?.at || job.plannedPublishAt;
@@ -724,8 +738,8 @@ async function refresh() {
   for (const job of cache.state.jobs.filter(item => item.schedule?.at || item.plannedPublishAt || scheduledStatuses.includes(item.status) || item.status === 'published')) {
     const entry = document.createElement('button'); entry.type = 'button'; entry.className = 'pick-card schedule-card';
     const title = document.createElement('strong'); title.textContent = `${channelName(job.id)} · ${job.draft?.title || '초안 생성 전'}`;
-    const detail = document.createElement('span'); detail.textContent = `${displayStatus(job)} · ${job.schedule?.at || job.plannedPublishAt ? new Date(job.schedule?.at || job.plannedPublishAt).toLocaleString('ko-KR') : '시각 미정'}`;
-    entry.append(title, detail); entry.onclick = () => { selectedJobId = job.id; refresh().catch(error => say(error.message)); }; scheduleList.append(entry);
+    const detail = document.createElement('span'); detail.textContent = job.schedule?.at || job.plannedPublishAt ? new Date(job.schedule?.at || job.plannedPublishAt).toLocaleString('ko-KR') : '시각 미정';
+    entry.append(title, statusBadge(job), detail); entry.onclick = () => { selectedJobId = job.id; refresh().catch(error => say(error.message)); }; scheduleList.append(entry);
   }
   if (!scheduleList.children.length) { const empty = document.createElement('p'); empty.className = 'empty'; empty.textContent = '예약된 글이 없습니다. 초안을 검토하고 발행 시각을 정하세요.'; scheduleList.append(empty); }
   const sourceDetail = document.querySelector('#sources'); sourceDetail.replaceChildren();
@@ -755,6 +769,12 @@ async function refresh() {
     const account = cache.registry.accounts.find(item => item.id === job.accountId);
     const title = document.createElement('h3'); title.textContent = job.draft?.title || '새 글 작업'; article.append(title);
     const meta = document.createElement('small'); meta.textContent = `${channelLabels[account?.channel] || '채널'} / ${account?.handle || '?'} · ${displayStatus(job)} · 글 ${{ handoff: 'AI 앱으로 넘기기', claude: 'Claude Code', codex: 'Codex' }[jobTextProvider(job)]} / 이미지 ${job.imageProvider === 'codex' ? 'Codex' : job.imageProvider === 'handoff' ? 'AI 앱으로 넘기기' : '직접 생성·연결'} · ${job.audience}`; article.append(meta);
+    article.append(statusBadge(job));
+    if (job.status === 'unknown') {
+      const warning = document.createElement('p'); warning.className = 'registration-warning';
+      warning.textContent = '예약 등록 결과가 불명확합니다. 플랫폼의 예약 목록에서 중복 등록 여부를 먼저 확인하세요. 자동 재시도하지 않습니다.';
+      article.append(warning);
+    }
     if (job.status === 'selected') {
       const generate = jobTextProvider(job) === 'handoff' ? button('AI 앱으로 넘기기', () => startHandoff(job)) : button('초안 생성', async () => { say('초안을 생성합니다. 오른쪽 작업 버튼에서 진행 상황을 확인하세요.', 300_000); await api('/api/generate', { jobId: job.id, provider: jobTextProvider(job) }); });
       generate.classList.add('primary-action'); article.append(generate);
@@ -794,8 +814,10 @@ async function refresh() {
     }
     const canRepublish = job.draft && job.approval && republishable.includes(job.status);
     if (canRepublish || ['cancelled','failed','ready_to_register','unknown'].includes(job.status)) {
-      const recovery = document.createElement('section'); recovery.className = 'publish-panel';
-      const heading = document.createElement('h4'); heading.textContent = '다시 시도'; recovery.append(heading);
+      const scheduled = scheduledStatuses.includes(job.status);
+      const recovery = document.createElement(scheduled ? 'details' : 'section'); recovery.className = 'publish-panel';
+      const heading = document.createElement(scheduled ? 'summary' : 'h4'); heading.textContent = scheduled ? '다시 시도 · 중복 예약 주의' : '다시 시도'; recovery.append(heading);
+      if (scheduled) { const caution = document.createElement('p'); caution.className = 'republish-caution'; caution.textContent = '이미 예약된 글입니다. 재등록하면 중복 게시될 수 있으니 플랫폼의 예약 목록을 먼저 확인하세요.'; recovery.append(caution); }
       if (canRepublish) {
         const reason = job.submission?.reason || job.republishHistory?.at(-1)?.reason;
         const note = document.createElement('p'); note.textContent = `승인된 글과 이미지를 그대로 쓰고 새 시각으로 예약 등록을 처음부터 다시 진행합니다.${reason ? ` 지난 오류: ${reason}` : ''}${job.republishHistory?.length ? ` (재발행 ${job.republishHistory.length}회)` : ''}`; recovery.append(note);
@@ -973,7 +995,7 @@ async function refresh() {
     if (job.status === 'verification_due' || job.status === 'published' && job.publication?.source === 'implicit') publicationActions.append(button('공개 URL 확인·기록', async () => { const input = await inputDialog('공개 글 확인', [{ name: 'postUrl', label: '플랫폼에서 공개된 글의 URL', type: 'url', required: true }, { name: 'finalTitle', label: '공개된 제목', value: job.editor?.title || job.draft.title, required: true }, { name: 'finalBody', label: '공개된 본문', value: job.editor?.body || job.draft.body, multiline: true, rows: 12, required: true }]); if (input) await api('/api/publication', { jobId: job.id, publication: { ...input, source: 'user', finalTextSource: 'user', changedClaimsReviewed: input.finalBody === job.editor?.body || confirm('변경된 사실 주장을 검토했습니까?') } }); }));
     if (job.status === 'unknown' && ['naver', 'tistory'].includes(account?.channel)) publicationActions.append(button(`${account.channel === 'naver' ? '네이버 예약 목록' : '티스토리 글 관리 목록'}에서 다시 확인`, async () => { const output = await api('/api/registration/recheck', { jobId: job.id }); say(output.result.verified ? '예약 목록에서 확인해 등록됨으로 기록했습니다.' : `등록으로 확인하지 못했습니다: ${output.result.reason}`); }));
     if (!publicationActions.childElementCount) publicationActions.remove();
-    if (['submitting','unknown'].includes(job.status)) article.append(document.createTextNode(' 예약 등록 결과가 불명확합니다. 플랫폼의 예약 목록에서 중복 등록 여부를 먼저 확인하세요. 자동 재시도하지 않습니다.'));
+    if (job.status === 'submitting') article.append(document.createTextNode(' 예약 등록 결과가 불명확합니다. 플랫폼의 예약 목록에서 중복 등록 여부를 먼저 확인하세요. 자동 재시도하지 않습니다.'));
     jobs.append(article);
   }
 }

@@ -177,6 +177,36 @@ try {
   assert.equal(await page.locator('.publication-actions').getByRole('button', { name: '공개 URL 확인·기록' }).isVisible(), true);
   assert.match(await page.locator('.automation-error').innerText(), /Public URL check failed/);
   await page.unroute('**/api/state');
+  let reservationStatus = 'registered';
+  await page.route('**/api/state', async route => {
+    const response = await route.fetch(); const body = await response.json();
+    const job = body.state.jobs[0];
+    job.status = reservationStatus;
+    job.approval = { at: new Date().toISOString() };
+    job.schedule = { at: new Date(Date.now() + 86_400_000).toISOString() };
+    await route.fulfill({ response, json: body });
+  });
+  for (const [status, tone] of [['registered', 'confirmed'], ['verification_due', 'warning']]) {
+    reservationStatus = status;
+    await page.reload();
+    assert.equal(await page.locator('#jobs > .job > .status-badge').getAttribute('class'), `status-badge ${tone}`);
+    assert.equal(await page.locator('.channel-card .status-badge').first().getAttribute('class'), `status-badge ${tone}`);
+    assert.equal(await page.locator('.schedule-card .status-badge').first().getAttribute('class'), `status-badge ${tone}`);
+    assert.equal(await page.locator('#jobs details.publish-panel').evaluate(element => element.open), false);
+    await page.locator('#jobs details.publish-panel summary').click();
+    assert.equal(await page.locator('#jobs details.publish-panel').evaluate(element => element.open), true);
+  }
+  for (const status of ['failed', 'expired']) {
+    reservationStatus = status;
+    await page.reload();
+    assert.equal(await page.locator('#jobs > .job > .status-badge').getAttribute('class'), 'status-badge failed');
+  }
+  reservationStatus = 'unknown';
+  await page.reload();
+  assert.equal(await page.locator('#jobs > .job > .status-badge').getAttribute('class'), 'status-badge warning');
+  assert.equal(await page.locator('.registration-warning').count(), 1);
+  assert.equal(await page.locator('.registration-warning').evaluate(element => element.previousElementSibling.classList.contains('status-badge')), true);
+  await page.unroute('**/api/state');
   await page.route('**/api/state', async route => { const response = await route.fetch(); const body = await response.json(); body.state.jobs = []; body.registry.accounts = []; await route.fulfill({ response, json: body }); });
   await page.reload();
   await page.getByRole('button', { name: '작업함', exact: true }).click();

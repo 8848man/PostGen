@@ -23,6 +23,14 @@ main { max-width: 1800px; margin: auto; padding: 0 32px 80px; }
 .pick-card small, .source-item small, .job small { color: #566983; line-height: 1.4; }
 .pick-card span { font-size: 14px; line-height: 1.5; color: #465a76; }
 .pick-card em { width: max-content; font-style: normal; font-size: 12px; font-weight: 800; color: #1f56a1; background: #dceaff; border-radius: 999px; padding: 5px 9px; }
+.status-badge { display: inline-block; width: max-content; max-width: 100%; border-radius: 999px; padding: 5px 9px; font-size: 12px; font-style: normal; font-weight: 800; overflow-wrap: anywhere; }
+.status-badge.confirmed { color: #17623d; background: #d8f1e2; }
+.status-badge.warning { color: #79530c; background: #fff0cc; }
+.status-badge.failed { color: #a3261b; background: #fde8e6; }
+.job > .status-badge { margin-top: 10px; }
+.registration-warning { padding: 12px 14px; border: 1px solid #d4a44d; border-radius: 10px; background: #fff8e9; color: #65400b; font-weight: 700; }
+.publish-panel > summary { cursor: pointer; font-weight: 800; }
+.republish-caution { color: #79530c; font-weight: 700; }
 .campaign-card.in-progress { border-color: #e3b361; background: #fff8ea; }
 .campaign-card.complete { border-color: #61a383; background: #effaf3; }
 .campaign-card .campaign-progress { width: max-content; max-width: 100%; padding: 5px 9px; border-radius: 999px; background: #e7edf7; font-size: 12px; font-weight: 800; color: #34445b; }
