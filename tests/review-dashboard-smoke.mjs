@@ -211,6 +211,9 @@ try {
   await page.reload();
   await page.getByRole('button', { name: '작업함', exact: true }).click();
   await page.getByText('등록된 원본이 없습니다. 설정에서 계정을 추가하고 새 원본을 만드세요.').waitFor();
+  await page.locator('#campaigns').getByRole('button', { name: '계정 추가' }).click();
+  assert.equal(await page.locator('[data-page="settings"]').isVisible(), true);
+  assert.equal(await page.locator('#account [name="handle"]').evaluate(element => element === document.activeElement), true);
   await page.getByRole('button', { name: '원본 상세', exact: true }).click();
   await page.getByText('원본을 선택하면 계정별 글이 여기에 표시됩니다.').waitFor();
   process.stdout.write('Review dashboard smoke passed: source, channel selection, body, rejection, one-click reservation, recovery, scheduled campaign state\n');
