@@ -471,7 +471,7 @@ function campaignCard(key, allJobs) {
   const title = document.createElement('strong'); title.textContent = `${allJobs[0].projectName ? `${allJobs[0].projectName} · ` : ''}${excerpt(sourceTitle || allJobs[0].draft?.title || '원본 사본 만료', 55)}`;
   const meta = document.createElement('small'); meta.textContent = `${group.length}개 채널 글${off ? ` (꺼진 채널 ${off}개 제외)` : ''} · 원문 ${new Date(writtenAt(allJobs[0])).toLocaleDateString('ko-KR')} · ${allJobs[0].sources.length}개 출처`;
   const progress = document.createElement('span'); progress.className = 'campaign-progress'; progress.textContent = `${stageLabel}${scheduled ? ` · 예약 ${scheduled}` : ''} · 확인된 발행 ${published}/${group.length}${estimated ? ` · 추정 발행 ${estimated}` : ''}`;
-  item.append(title, meta, progress); item.onclick = () => { selectedCampaignId = key; selectedJobId = null; refresh().catch(error => say(error.message)); };
+  item.append(title, meta, progress); item.onclick = () => { message.textContent = ''; selectedCampaignId = key; selectedJobId = null; refresh().catch(error => say(error.message)); };
   return item;
 }
 // Show the first `count` cards and scroll for the rest.
@@ -551,7 +551,7 @@ function channelCard(job) {
   item.append(channel, title, summary, status);
   const planned = job.schedule?.manualPost ? null : job.schedule?.at || job.plannedPublishAt;
   if (planned) { const time = document.createElement('small'); time.className = 'channel-publish-time'; time.textContent = `예약 시각 · ${new Date(planned).toLocaleString('ko-KR')}`; item.append(time); }
-  item.onclick = () => { selectedJobId = job.id; refresh().catch(error => say(error.message)); };
+  item.onclick = () => { message.textContent = ''; selectedJobId = job.id; refresh().catch(error => say(error.message)); };
   return item;
 }
 function renderAccountSlots(group) {
@@ -751,7 +751,7 @@ async function refresh() {
     const entry = document.createElement('button'); entry.type = 'button'; entry.className = 'pick-card schedule-card';
     const title = document.createElement('strong'); title.textContent = `${channelName(job.id)} · ${job.draft?.title || '초안 생성 전'}`;
     const detail = document.createElement('span'); detail.textContent = job.schedule?.at || job.plannedPublishAt ? new Date(job.schedule?.at || job.plannedPublishAt).toLocaleString('ko-KR') : '시각 미정';
-    entry.append(title, statusBadge(job), detail); entry.onclick = () => { selectedJobId = job.id; refresh().catch(error => say(error.message)); }; scheduleList.append(entry);
+    entry.append(title, statusBadge(job), detail); entry.onclick = () => { message.textContent = ''; selectedJobId = job.id; refresh().catch(error => say(error.message)); }; scheduleList.append(entry);
   }
   if (!scheduleList.children.length) { const empty = document.createElement('p'); empty.className = 'empty'; empty.textContent = '예약된 글이 없습니다. 초안을 검토하고 발행 시각을 정하세요.'; scheduleList.append(empty); }
   const sourceDetail = document.querySelector('#sources'); sourceDetail.replaceChildren();
