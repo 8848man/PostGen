@@ -4,7 +4,7 @@ const message = document.querySelector('#message');
 let cache;
 let selectedCampaignId = null;
 let selectedJobId = hashParams.get('job');
-const PAGE_NAMES = { inbox: '작업함', source: '새 원본', detail: '원본 상세', review: '초안 검토', schedule: '발행 시각·예약', settings: '설정' };
+const PAGE_NAMES = { inbox: '작업함', source: '새 원본', detail: '원본 상세', review: '초안 검토', schedule: '작업함 아래 예약 기록', settings: '설정' };
 let currentPage = PAGE_NAMES[hashParams.get('page')] ? hashParams.get('page') : 'inbox';
 function showPage(page) {
   currentPage = PAGE_NAMES[page] ? page : 'inbox';
@@ -46,7 +46,7 @@ function setupPages() {
   jobForm.querySelector('button:last-child').before(optional);
   const scheduleSection = document.createElement('section'); scheduleSection.className = 'schedule-history';
   const scheduleHeading = document.createElement('h2'); scheduleHeading.textContent = '예약·발행 기록';
-  const scheduleIntro = document.createElement('p'); scheduleIntro.textContent = '계정별 예약 진행 상태와 발행 기록을 확인하세요.';
+  const scheduleIntro = document.createElement('p'); scheduleIntro.textContent = '같은 작업함 아래에서 계정별 예약 진행 상태와 발행 기록을 확인하세요.';
   const scheduleList = document.createElement('div'); scheduleList.id = 'schedule-list'; scheduleList.className = 'pick-list'; scheduleSection.append(scheduleHeading, scheduleIntro, scheduleList); pages.get('inbox').append(scheduleSection);
   management.open = true; pages.get('settings').append(document.querySelector('#recommended-setup-open'), document.querySelector('#channel-settings-open'), management);
   const hero = document.querySelector('.hero');
