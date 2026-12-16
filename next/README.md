@@ -2,7 +2,7 @@
 
 `npm install` 후 `npm run next`로 로컬 화면을 연다. 서버는 `127.0.0.1`에만 바인딩하고 실행 시 출력된 토큰 URL을 사용한다. 로컬 데이터는 기본적으로 사용자 PostGen 데이터 디렉터리의 `next/`와 계정 레지스트리에 저장한다. 시험용 데이터는 `POSTGEN_DATA_DIR`과 `POSTGEN_NEXT_DIR`로 분리할 수 있다.
 
-Windows에서는 저장소 루트의 `start-postgen-review.cmd`를 더블클릭하면 검토 화면 서버를 연다. 토큰 URL은 Windows 기본 브라우저에서 열린다. 포스팅용 크롬은 예약 등록 작업을 시작할 때만 따로 연다. 기존 포스팅용 크롬의 데이터 폴더가 있으면 자동 선택하며, `POSTGEN_DATA_DIR`이 있으면 이를 우선한다. 런처는 초안 승인과 예약 등록 API가 있는 검토 화면을 확인한다.
+Windows에서는 저장소 루트의 `start-postgen-review.cmd`를 더블클릭하면 검토 화면 서버를 연다. 토큰 URL은 바탕화면의 `포스팅용 크롬.lnk` 바로가기로 열린다. 바로가기가 없으면 출력된 주소를 브라우저에 붙여 넣는다. 기존 포스팅용 크롬의 데이터 폴더가 있으면 자동 선택하며, `POSTGEN_DATA_DIR`이 있으면 이를 우선한다. 런처는 초안 승인과 예약 등록 API가 있는 검토 화면을 확인한다.
 
 첫 화면의 세 열에서 원본 묶음, 채널별 글, 최종 본문·상태를 차례로 선택한다. 최종 화면에서 `초안 승인`으로 보이는 글·이미지를 승인한다. 이후 공개 시각을 정하고 `예약 등록 시작`으로 편집기 등록을 진행한다. `approved` 상태에는 만료 기한이 없다. `승인 취소`는 단순 취소·개선·반려 중 사유를 고르게 한다. `예약 등록됨`은 플랫폼 예약 확인, `발행 확인됨`은 공개 URL 확인을 뜻한다. 계정·자료·제작 설정은 화면 아래의 접이식 영역에 있다.
 
@@ -46,7 +46,7 @@ npm run next:chrome
 
 평소 Edge에 붙는 방식(아래)은 연결할 때마다 브라우저가 원격 디버깅 허용을 묻는다. 포스팅 전용 크롬 프로필을 디버깅 포트와 함께 띄우면 이 확인 없이 연결된다.
 
-1. 포스팅용 크롬은 등록 작업을 시작할 때 PostGen이 다음 설정으로 연다. 기존 포스팅용 크롬 창이 열려 있으면 먼저 직접 닫는다.
+1. 바탕화면의 `포스팅용 크롬.lnk` 바로가기를 다음 설정으로 만든다. 검토 화면 런처가 이 바로가기로 열고, 예약 등록 때도 이미 열린 창의 9333 포트에 연결한다. 창이 닫혀 있으면 PostGen이 등록 작업을 시작할 때 같은 설정으로 연다.
    ```
    "C:\Program Files\Google\Chrome\Application\chrome.exe" --user-data-dir="D:\chrome-posting" --remote-debugging-port=9333 --remote-debugging-address=127.0.0.1 --no-first-run
    ```
@@ -56,7 +56,7 @@ npm run next:chrome
    npm run next:chrome
    ```
 
-`next:chrome`은 `POSTGEN_BROWSER_CDP_ENDPOINT=http://127.0.0.1:9333`을 기본으로 넣고 `next/server.mjs`를 실행한다. 등록 준비부터 결과 확인까지 포트를 열고, 성공·실패·취소 뒤 PostGen이 시작한 크롬을 닫는다. 로그인 대기 중에는 재개할 수 있도록 열어 둔다. 이미 9333을 쓰는 브라우저는 PostGen이 종료하지 않고 작업을 멈춘다. 크롬 실행 파일이나 프로필이 기본값과 다르면 각각 `POSTGEN_POSTING_CHROME_EXE`, `POSTGEN_POSTING_CHROME_PROFILE`을 설정한다. 평소 쓰는 크롬 프로필에는 크롬 정책상 디버깅 포트가 열리지 않는다.
+`next:chrome`은 `POSTGEN_BROWSER_CDP_ENDPOINT=http://127.0.0.1:9333`을 기본으로 넣고 `next/server.mjs`를 실행한다. 예약 등록 때 포스팅용 크롬이 이미 9333을 쓰고 있으면 그 창에 연결한다. 사람이 연 창은 작업 뒤에도 열어 두고, PostGen이 직접 연 창만 성공·실패·취소 뒤 닫는다. 로그인 대기 중에는 재개할 수 있도록 열어 둔다. 크롬 실행 파일이나 프로필이 기본값과 다르면 각각 `POSTGEN_POSTING_CHROME_EXE`, `POSTGEN_POSTING_CHROME_PROFILE`을 설정한다. 평소 쓰는 크롬 프로필에는 크롬 정책상 디버깅 포트가 열리지 않는다.
 
 ### 이미 로그인한 Edge 프로필 연결
 

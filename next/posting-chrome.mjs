@@ -5,6 +5,7 @@ import { spawn } from 'node:child_process';
 const endpoint = 'http://127.0.0.1:9333';
 let managed = null;
 let owner = null;
+let attachedOwner = null;
 
 export function chromeExecutable(env = process.env) {
   const candidates = [env.POSTGEN_POSTING_CHROME_EXE, path.join(env.PROGRAMFILES || 'C:\\Program Files', 'Google', 'Chrome', 'Application', 'chrome.exe'), path.join(env['PROGRAMFILES(X86)'] || 'C:\\Program Files (x86)', 'Google', 'Chrome', 'Application', 'chrome.exe')];
@@ -20,10 +21,12 @@ async function portOpen(fetchVersion = fetch) {
 
 export async function startPostingChrome(jobId, { env = process.env, launch = spawn, isPortOpen = portOpen } = {}) {
   if (managed?.exitCode !== null && managed) { managed = null; owner = null; }
+  if (attachedOwner && attachedOwner !== jobId) throw new Error('다른 예약 등록 작업이 포스팅용 크롬을 사용 중입니다. 먼저 그 작업을 마치세요.');
   if (managed && owner !== jobId) throw new Error('다른 예약 등록 작업이 포스팅용 크롬을 사용 중입니다. 먼저 그 작업을 마치세요.');
   if (managed && await isPortOpen()) return;
   if (managed) await stopPostingChrome(jobId);
-  if (await isPortOpen()) throw new Error('9333 포트를 이미 다른 브라우저가 사용 중입니다. 해당 브라우저를 직접 닫고 다시 시도하세요.');
+  if (await isPortOpen()) { attachedOwner = jobId; return; }
+  attachedOwner = null;
   const executable = chromeExecutable(env);
   const profile = env.POSTGEN_POSTING_CHROME_PROFILE || 'D:\\chrome-posting';
   const child = launch(executable, [`--user-data-dir=${profile}`, '--remote-debugging-port=9333', '--remote-debugging-address=127.0.0.1', '--no-first-run'], { stdio: 'ignore', windowsHide: true });
@@ -44,6 +47,7 @@ export async function startPostingChrome(jobId, { env = process.env, launch = sp
 }
 
 export async function stopPostingChrome(jobId, { connect, isPortOpen = portOpen } = {}) {
+  if (attachedOwner === jobId) { attachedOwner = null; return; }
   if (owner !== jobId) return;
   const child = managed;
   if (!child) return;
