@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { addAccount, emptyRegistry } from '../skill/postgen/scripts/account-registry.mjs';
-import { createCampaign, emptyState, publishDraftReservation, setTextProvider, setDraft, setCampaignPlan } from '../next/core.mjs';
+import { createCampaign, emptyState, approveDraft, scheduleJob, setTextProvider, setDraft, setCampaignPlan } from '../next/core.mjs';
 import { prepareHandoffRequest, acceptHandoffResult, parseHandoffResult } from '../next/provider-ports.mjs';
 import { acceptProviderObject } from '../next/provider-result.mjs';
 
@@ -30,8 +30,9 @@ test('one article can reach an acknowledged reservation through handoff without 
   assert.equal(job.modelUsage[0].usage.known, false);
   assert.equal(job.modelUsage[0].usage.reason, 'handoff');
   assert.equal(job.draft.unexpected, undefined);
-  assert.throws(() => publishDraftReservation(accepted.state, jobId, null, { channel: 'x' }), /표준|standard/i);
-  const scheduled = publishDraftReservation(accepted.state, jobId, null, { channel: 'x', standardUnverifiedAcknowledged: true });
+  assert.throws(() => approveDraft(accepted.state, jobId, { channel: 'x' }), /표준|standard/i);
+  const approved = approveDraft(accepted.state, jobId, { channel: 'x', standardUnverifiedAcknowledged: true });
+  const scheduled = scheduleJob(approved, jobId, null, new Date(), { channel: 'x' });
   assert.equal(scheduled.jobs[0].status, 'awaiting_registration');
 });
 

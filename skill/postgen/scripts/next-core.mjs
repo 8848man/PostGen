@@ -270,18 +270,27 @@ export function setDraft(state, id, draft, diagnostics = [], { channel = null } 
   });
 }
 
-export function approveDraft(state, id, { conflictAcknowledged = false, standardUnverifiedAcknowledged = false } = {}) {
+export function approveDraft(state, id, { conflictAcknowledged = false, standardUnverifiedAcknowledged = false, channel = null } = {}) {
   return change(state, id, ['draft'], job => {
     if (!job.draft) throw new Error('Missing draft');
     assertSafePublication(job);
     if (!hasDraftStandard(job.draft) && !standardUnverifiedAcknowledged) throw new Error('표준 미검증 초안입니다. 확인 후 다시 승인하세요.');
+    const socialProblems = isSocialChannel(channel) ? socialDraftProblems(channel, job.draft) : [];
+    if (socialProblems.length) throw new Error(socialProblems.join('; '));
     const imageIds = new Set();
     const paragraphCount = job.draft.body.replace(/\r\n/g, '\n').split('\n').filter(line => line.trim()).length;
-    for (const image of job.draft.images) { if (!nonempty(image.id, 80) || imageIds.has(image.id) || !Number.isInteger(image.afterParagraph) || image.afterParagraph < 1 || image.afterParagraph > paragraphCount || !nonempty(image.description, 2000)) throw new Error('Image suggestions need unique IDs and existing paragraph positions'); imageIds.add(image.id); }
+    for (const image of job.draft.images) {
+      image.afterParagraph = settleImagePosition(job.draft.body, job.draft.headings || [], image.afterParagraph);
+      if (image.pendingPath) connectImageCandidate(image);
+      if (!nonempty(image.id, 80) || imageIds.has(image.id) || !Number.isInteger(image.afterParagraph) || image.afterParagraph < 1 || image.afterParagraph > paragraphCount || !nonempty(image.description, 2000)) throw new Error('Image suggestions need unique IDs and existing paragraph positions');
+      if (!fs.existsSync(image.generatedPath || '')) throw new Error('Image file is missing; make the image again before approval');
+      if (image.check?.passed === false) image.check.manualAccepted = true;
+      imageIds.add(image.id);
+    }
     if (unmatchedHeadings(job.draft.body, job.draft.headings).length) throw new Error('Each heading must match one unique body line');
-    if (job.draft.images.length && (!job.draft.imagePlanApproved || job.draft.images.some(image => !image.generatedPath || (image.check?.passed === false && !image.check.manualAccepted)))) throw new Error('Generate images and review failed image checks before approval');
+    if (job.draft.images.length) job.draft.imagePlanApproved = true;
     if (job.diagnostics.some(item => item.code === 'source_conflict') && !conflictAcknowledged) throw new Error('Source conflict needs explicit acknowledgement');
-    job.approval = { at: new Date().toISOString(), draftRevision: job.draft.revision, conflictAcknowledged };
+    job.approval = { at: new Date().toISOString(), draftRevision: job.draft.revision, conflictAcknowledged, ...(standardUnverifiedAcknowledged ? { standardUnverifiedAcknowledged: true } : {}) };
     job.review = null;
     job.status = 'approved';
   });
@@ -291,6 +300,16 @@ export function reviewDraft(state, id, decision, note) {
   if (!['rejected', 'improvement_requested'].includes(decision) || !nonempty(note, 2000)) throw new Error('A review reason is required');
   return change(state, id, ['draft', 'approved'], job => {
     job.review = { decision, note: redactSensitiveText(note.trim()), at: new Date().toISOString(), draftRevision: job.draft.revision };
+    job.approval = null;
+    job.status = 'draft';
+  });
+}
+
+export function cancelApproval(state, id, { decision = 'cancelled', note = '' } = {}) {
+  if (!['cancelled', 'rejected', 'improvement_requested'].includes(decision)) throw new Error('Unknown approval cancellation reason');
+  if (decision !== 'cancelled' && !nonempty(note, 2000)) throw new Error('A review reason is required');
+  return change(state, id, ['approved'], job => {
+    job.review = decision === 'cancelled' ? null : { decision, note: redactSensitiveText(note.trim()), at: new Date().toISOString(), draftRevision: job.draft.revision };
     job.approval = null;
     job.status = 'draft';
   });
@@ -429,13 +448,15 @@ export function acceptImageCheck(state, id, imageId) {
   });
 }
 
-export function scheduleJob(state, id, at, now = new Date()) {
+export function scheduleJob(state, id, at, now = new Date(), { channel = null } = {}) {
   return change(state, id, ['approved'], job => {
     assertSafePublication(job);
-    if (!hasDraftStandard(job.draft)) throw new Error('Draft standard record is missing; regenerate before scheduling');
-    if (!iso(at) || Date.parse(at) <= now.getTime() + 10 * 60_000) throw new Error('Schedule must be at least ten minutes in the future');
-    if (Date.parse(at) % (10 * 60_000) !== 0) throw new Error('Schedule must use ten-minute increments');
-    job.schedule = { at: new Date(at).toISOString(), expiresAt: new Date(Math.min(Date.parse(at), now.getTime() + 7 * DAY)).toISOString() };
+    if (!hasDraftStandard(job.draft) && !job.approval?.standardUnverifiedAcknowledged) throw new Error('Draft standard record is missing; regenerate before scheduling');
+    const social = isSocialChannel(channel);
+    if (!social && (!iso(at) || Date.parse(at) <= now.getTime() + 10 * 60_000)) throw new Error('Schedule must be at least ten minutes in the future');
+    if (!social && Date.parse(at) % (10 * 60_000) !== 0) throw new Error('Schedule must use ten-minute increments');
+    const scheduledAt = social ? new Date(Math.ceil(now.getTime() / 60_000) * 60_000).toISOString() : new Date(at).toISOString();
+    job.schedule = { at: scheduledAt, expiresAt: new Date(social ? now.getTime() + 7 * DAY : Math.min(Date.parse(at), now.getTime() + 7 * DAY)).toISOString(), approvedAt: now.toISOString(), source: job.plannedPublishMeta?.source || 'manual', ...(social ? { manualPost: true } : {}) };
     job.registration = null;
     job.status = 'awaiting_registration';
   });
@@ -461,43 +482,6 @@ export function undoAutoSchedule(state, batchId) {
     });
   }
   return next;
-}
-
-// One final action accepts visible image candidates, approves the draft, and starts reservation preparation.
-// Social channels (X, LinkedIn, Instagram, Reddit) have no reservation: the composer is filled now and the user posts.
-export function publishDraftReservation(state, id, at, { conflictAcknowledged = false, standardUnverifiedAcknowledged = false, channel = null } = {}, now = new Date()) {
-  const social = isSocialChannel(channel);
-  if (social) at = new Date(Math.ceil(now.getTime() / 60_000) * 60_000).toISOString();
-  return change(state, id, ['draft'], job => {
-    assertSafePublication(job);
-    if (!social && (!iso(at) || Date.parse(at) <= now.getTime() + 10 * 60_000)) throw new Error('Schedule must be at least ten minutes in the future');
-    if (!social && Date.parse(at) % (10 * 60_000) !== 0) throw new Error('Schedule must use ten-minute increments');
-    if (!job.draft) throw new Error('Missing draft');
-    const problems = social ? socialDraftProblems(channel, job.draft) : [];
-    if (problems.length) throw new Error(problems.join('; '));
-    const standardUnverified = !hasDraftStandard(job.draft);
-    if (standardUnverified && !standardUnverifiedAcknowledged) throw new Error('Unverified draft standard requires explicit publication confirmation');
-    const paragraphs = job.draft.body.replace(/\r\n/g, '\n').split('\n').filter(line => line.trim());
-    const imageIds = new Set();
-    // Drafts saved before positions were settled: move images out of the table of contents and lists before approval.
-    for (const image of job.draft.images) image.afterParagraph = settleImagePosition(job.draft.body, job.draft.headings || [], image.afterParagraph);
-    for (const image of job.draft.images) {
-      if (!nonempty(image.id, 80) || imageIds.has(image.id) || !Number.isInteger(image.afterParagraph) || image.afterParagraph < 1 || image.afterParagraph > paragraphs.length || !nonempty(image.description, 2000)) throw new Error('Image suggestions need unique IDs and existing paragraph positions');
-      if (!fs.existsSync(image.pendingPath || image.generatedPath || '')) throw new Error('Image file is missing; make the image again before publishing');
-      if (image.pendingPath) connectImageCandidate(image);
-      if (!image.generatedPath) throw new Error('Generate every selected image before publishing');
-      if (image.check?.passed === false) image.check.manualAccepted = true;
-      imageIds.add(image.id);
-    }
-    if (job.draft.images.length) job.draft.imagePlanApproved = true;
-    if (unmatchedHeadings(job.draft.body, job.draft.headings).length) throw new Error('Each heading must match one unique body line');
-    if (job.diagnostics.some(item => item.code === 'source_conflict') && !conflictAcknowledged) throw new Error('Source conflict needs explicit acknowledgement');
-    job.approval = { at: now.toISOString(), draftRevision: job.draft.revision, conflictAcknowledged, ...(standardUnverified ? { standardUnverifiedAcknowledged: true } : {}) };
-    job.review = null;
-    job.schedule = { at: new Date(at).toISOString(), expiresAt: new Date(social ? now.getTime() + 7 * DAY : Math.min(Date.parse(at), now.getTime() + 7 * DAY)).toISOString(), ...(social ? { manualPost: true } : {}) };
-    job.registration = null;
-    job.status = 'awaiting_registration';
-  });
 }
 
 export function rescheduleExpired(state, id, at, { factsAndLinksReviewed = false } = {}, now = new Date()) {

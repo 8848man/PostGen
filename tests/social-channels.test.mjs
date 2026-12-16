@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { xWeightedLength, socialPostText, socialDraftProblems, isSocialChannel } from '../skill/postgen/scripts/channel-rules.mjs';
 import { defaultPostingUrl, validatePostingUrl, loginUrlFor, checkLoginStatus } from '../next/posting-accounts.mjs';
 import { emptyRegistry, addAccount } from '../skill/postgen/scripts/account-registry.mjs';
-import { emptyState, createJob, setDraft, publishDraftReservation, republishJob } from '../skill/postgen/scripts/next-core.mjs';
+import { emptyState, createJob, setDraft, approveDraft, scheduleJob, republishJob } from '../skill/postgen/scripts/next-core.mjs';
 
 const standard = { set: 'x-post', sha256: 'a'.repeat(64) };
 
@@ -52,13 +52,14 @@ test('publishing on a social channel needs no reservation time and checks the ch
   const id = state.jobs[0].id;
   state = setDraft(state, id, { title: '내부 제목', body: '짧은 글', tags: ['AI'], claims: [], images: [], standard }, [], { channel: 'x' });
   const now = new Date('2026-11-26T03:00:20Z');
-  const published = publishDraftReservation(state, id, undefined, { channel: 'x' }, now);
+  const approved = approveDraft(state, id, { channel: 'x' });
+  const published = scheduleJob(approved, id, undefined, now, { channel: 'x' });
   assert.equal(published.jobs[0].status, 'awaiting_registration');
   assert.equal(published.jobs[0].schedule.manualPost, true);
   assert.equal(Date.parse(published.jobs[0].schedule.expiresAt) - now.getTime(), 7 * 86_400_000);
   const long = setDraft(state, id, { title: '내부 제목', body: '가'.repeat(200), tags: [], claims: [], images: [], standard }, [], { channel: 'x' });
-  assert.throws(() => publishDraftReservation(long, id, undefined, { channel: 'x' }, now), /limit is 280/);
-  assert.throws(() => publishDraftReservation(state, id, undefined, { channel: 'tistory' }, now), /ten minutes/);
+  assert.throws(() => approveDraft(long, id, { channel: 'x' }), /limit is 280/);
+  assert.throws(() => scheduleJob(approved, id, undefined, now, { channel: 'tistory' }), /ten minutes/);
   const again = republishJob(published, id, undefined, { channel: 'x' }, new Date('2026-11-26T03:05:00Z'));
   assert.equal(again.jobs[0].schedule.manualPost, true);
 });

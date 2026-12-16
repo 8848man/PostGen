@@ -32,14 +32,19 @@ test('operating settings enforce one to three months and image attempts', () => 
   }
 });
 
-test('failed image check needs review before account approval', () => {
+test('approval accepts a failed image check only when its file exists', () => {
   const source = { id: 'source-1', type: 'text', ref: 'selected', text: 'fact' };
   let state = createJob(emptyState(), { accountId: 'a', audience: 'reader', goal: 'inform', sources: [source] });
   const id = state.jobs[0].id;
   state = setDraft(state, id, { title: 'title', body: 'body', claims: [], images: [{ id: 'image-1', afterParagraph: 1, description: 'scene' }], standard: { set: 'naver-blog-post', sha256: 'a'.repeat(64) } });
   state = approveImagePlan(state, id);
-  state = attachGeneratedImage(state, id, 'image-1', 'C:/image.png', { passed: false, reason: 'artifacts', attempts: 2 });
-  assert.throws(() => approveDraft(state, id), /review failed image checks/);
-  state = acceptImageCheck(state, id, 'image-1');
-  assert.equal(approveDraft(state, id).jobs[0].status, 'approved');
+  const imagePath = path.join(fs.mkdtempSync(path.join(path.resolve('tests'), '.postgen-image-')), 'image.png');
+  try {
+    state = attachGeneratedImage(state, id, 'image-1', imagePath, { passed: false, reason: 'artifacts', attempts: 2 });
+    assert.throws(() => approveDraft(state, id), /Image file is missing/);
+    fs.writeFileSync(imagePath, 'image fixture');
+    const approved = approveDraft(state, id);
+    assert.equal(approved.jobs[0].status, 'approved');
+    assert.equal(approved.jobs[0].draft.images[0].check.manualAccepted, true);
+  } finally { fs.rmSync(path.dirname(imagePath), { recursive: true, force: true }); }
 });

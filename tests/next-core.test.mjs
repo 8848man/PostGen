@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { emptyState, createJob, createCampaign, setCampaignPlan, setDraft as saveDraft, recordModelUsage, setDraftEvaluation, setImageProvider, approveImagePlan, attachGeneratedImage, recordImageCandidate, publishDraftReservation, approveDraft, reviewDraft, scheduleJob, rescheduleExpired, refreshDue, startPreparation, reviewPreparation, beginScheduleSubmission, markScheduleUnknown, confirmPlatformSchedule, confirmUnknownSchedule, recordPublication, declineImplicitPublication, recordAutomationError, markManualPublication, unmarkManualPublication, cancelJob, retryPublication, pruneOldSources, restoreRetainedSources } from '../next/core.mjs';
+import { emptyState, createJob, createCampaign, setCampaignPlan, setDraft as saveDraft, recordModelUsage, setDraftEvaluation, setImageProvider, approveImagePlan, attachGeneratedImage, recordImageCandidate, approveDraft, reviewDraft, cancelApproval, scheduleJob, rescheduleExpired, refreshDue, startPreparation, reviewPreparation, beginScheduleSubmission, markScheduleUnknown, confirmPlatformSchedule, confirmUnknownSchedule, recordPublication, declineImplicitPublication, recordAutomationError, markManualPublication, unmarkManualPublication, cancelJob, retryPublication, pruneOldSources, restoreRetainedSources } from '../next/core.mjs';
 
 const source = { id: 's1', type: 'text', ref: 'user-input', text: '근거 문장' };
 const draft = { title: '제목', body: '본문', claims: [], images: [{ id: 'image-1', afterParagraph: 1, description: '테스트 그림' }] };
@@ -18,8 +18,8 @@ test('drafts without applied standard require explicit confirmation for publicat
   assert.throws(() => approveDraft(missing, id), /표준 미검증/);
   assert.equal(approveDraft(missing, id, { standardUnverifiedAcknowledged: true }).jobs[0].status, 'approved');
   const now = new Date('2026-11-18T00:00:00Z'), at = '2026-11-20T00:00:00Z';
-  assert.throws(() => publishDraftReservation(missing, id, at, {}, now), /explicit publication confirmation/);
-  const published = publishDraftReservation(missing, id, at, { standardUnverifiedAcknowledged: true }, now);
+  assert.throws(() => scheduleJob(missing, id, at, now), /Cannot change draft job/);
+  const published = scheduleJob(approveDraft(missing, id, { standardUnverifiedAcknowledged: true }), id, at, now);
   assert.equal(published.jobs[0].status, 'awaiting_registration');
   assert.equal(published.jobs[0].approval.standardUnverifiedAcknowledged, true);
   assert.equal(published.jobs[0].draft.standard, null);
@@ -36,7 +36,7 @@ test('model calls persist by job and shared call ID can be deduplicated for camp
   assert.equal(state.jobs[0].draft.evaluation.score, 4);
 });
 
-test('one publish action connects every candidate and starts reservation without partial changes', () => {
+test('approval connects candidates, then a separate action starts reservation', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'postgen-publish-'));
   try {
     const files = [path.join(dir, 'one.png'), path.join(dir, 'two.png')];
@@ -49,17 +49,21 @@ test('one publish action connects every candidate and starts reservation without
     state = recordImageCandidate(state, id, 'one', files[0], [{ check: { passed: false, reason: 'visual check failed' } }]);
     state = recordImageCandidate(state, id, 'two', files[1], [{ check: { passed: true, reason: 'ok' } }]);
     const now = new Date('2026-11-17T00:00:00Z');
-    assert.throws(() => publishDraftReservation(state, id, '2026-11-17T00:05:00Z', {}, now), /ten minutes/);
-    assert.throws(() => publishDraftReservation(state, id, '2026-11-18T00:07:00Z', {}, now), /ten-minute increments/);
+    assert.throws(() => scheduleJob(state, id, '2026-11-18T00:00:00Z', now), /Cannot change draft job/);
     assert.equal(state.jobs[0].draft.images[0].pendingPath, files[0]);
-    const result = publishDraftReservation(state, id, '2026-11-18T00:00:00Z', {}, now);
+    const approved = approveDraft(state, id);
+    assert.equal(approved.jobs[0].status, 'approved');
+    assert.equal(approved.jobs[0].schedule, null);
+    assert.throws(() => scheduleJob(approved, id, '2026-11-17T00:05:00Z', now), /ten minutes/);
+    assert.throws(() => scheduleJob(approved, id, '2026-11-18T00:07:00Z', now), /ten-minute increments/);
+    const result = scheduleJob(approved, id, '2026-11-18T00:00:00Z', now);
     assert.equal(result.jobs[0].status, 'awaiting_registration');
     assert.deepEqual(result.jobs[0].draft.images.map(image => image.generatedPath), files);
     assert.equal(result.jobs[0].draft.images[0].check.manualAccepted, true);
     assert.equal(result.jobs[0].approval.draftRevision, result.jobs[0].draft.revision);
     assert.equal(result.jobs[0].schedule.at, '2026-11-18T00:00:00.000Z');
     fs.unlinkSync(files[1]);
-    assert.throws(() => publishDraftReservation(state, id, '2026-11-18T00:00:00Z', {}, now), /Image file is missing/);
+    assert.throws(() => approveDraft(state, id), /Image file is missing/);
     assert.equal(state.jobs[0].draft.images[0].generatedPath, undefined);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
@@ -81,13 +85,28 @@ test('review reason remains visible and approval is revoked before scheduling', 
   assert.equal(state.jobs[0].review, null);
 });
 
+test('approval cancellation distinguishes a simple change of mind from review feedback', () => {
+  let state = createJob(emptyState(), { accountId: 'a', audience: 'reader', goal: 'inform', sources: [source] });
+  const id = state.jobs[0].id;
+  state = approveDraft(setDraft(state, id, { title: '제목', body: '본문', images: [] }), id);
+  const simple = cancelApproval(state, id);
+  assert.equal(simple.jobs[0].status, 'draft');
+  assert.equal(simple.jobs[0].review, null);
+  assert.throws(() => cancelApproval(state, id, { decision: 'rejected' }), /reason/);
+  const rejected = cancelApproval(state, id, { decision: 'rejected', note: '사실 확인 필요' });
+  assert.equal(rejected.jobs[0].review.note, '사실 확인 필요');
+});
+
 test('account approval, expiry, and editor checks gate publication', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'postgen-core-image-'));
+  try {
   let state = createJob(emptyState(), { accountId: 'account-1', audience: '처음 접하는 독자', goal: '설명', sources: [source] });
   const id = state.jobs[0].id;
   state = setDraft(state, id, draft, [{ code: 'source_conflict' }]);
-  assert.throws(() => approveDraft(state, id), /Generate images/);
+  assert.throws(() => approveDraft(state, id), /Image file is missing/);
   state = approveImagePlan(state, id);
-  state = attachGeneratedImage(state, id, 'image-1', 'C:/mock/image.png');
+  const imagePath = path.join(dir, 'image.png'); fs.writeFileSync(imagePath, 'image fixture');
+  state = attachGeneratedImage(state, id, 'image-1', imagePath);
   assert.throws(() => approveDraft(state, id), /explicit acknowledgement/);
   state = approveDraft(state, id, { conflictAcknowledged: true });
   const now = new Date('2026-11-06T00:00:00Z');
@@ -113,6 +132,7 @@ test('account approval, expiry, and editor checks gate publication', () => {
   assert.equal(state.jobs[0].status, 'published');
   assert.equal(state.jobs[0].publication.source, 'user');
   assert.throws(() => recordPublication(state, id, { postUrl: 'https://example.com/other' }, new Date('2026-11-07T01:00:00Z')), /Cannot change published/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('passed verified reservation is implicitly published and the user can decline it', () => {

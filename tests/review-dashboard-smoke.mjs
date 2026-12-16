@@ -106,10 +106,12 @@ try {
   assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'next', 'jobs.json'), 'utf8')).jobs[1].review.decision, 'rejected');
   await page.route('**/api/start', route => route.fulfill({ status: 200, contentType: 'application/json', body: '{}' }));
   await page.route('**/api/prepare-browser', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ sessionId: 'test', loginRequired: true, message: 'Test browser handoff' }) }));
+  await page.getByRole('button', { name: '초안 승인', exact: true }).click();
+  await page.getByRole('button', { name: '예약 등록 시작', exact: true }).waitFor();
   const publishAt = new Date(Date.now() + 86_400_000);
   publishAt.setMinutes(Math.ceil(publishAt.getMinutes() / 10) * 10, 0, 0);
   await page.getByLabel('공개 시각').fill(new Date(publishAt.getTime() - publishAt.getTimezoneOffset() * 60_000).toISOString().slice(0, 16));
-  await page.getByRole('button', { name: '발행', exact: true }).click();
+  await page.getByRole('button', { name: '예약 등록 시작', exact: true }).click();
   await page.locator('#message').getByText('로그인 후 재개', { exact: false }).waitFor();
   assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'next', 'jobs.json'), 'utf8')).jobs[1].status, 'awaiting_registration');
   await page.getByRole('button', { name: '재발행', exact: true }).click();

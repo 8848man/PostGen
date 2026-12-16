@@ -13,8 +13,8 @@ const hasCurrentReviewScreen = root => {
   const server = path.join(root, 'next', 'server.mjs');
   return fs.existsSync(page) && fs.existsSync(ui) && fs.existsSync(server)
     && fs.readFileSync(page, 'utf8').includes(reviewMarker)
-    && fs.readFileSync(ui, 'utf8').includes('/api/publish-reservation')
-    && fs.readFileSync(server, 'utf8').includes('/api/publish-reservation');
+    && fs.readFileSync(ui, 'utf8').includes('/api/approve')
+    && fs.readFileSync(server, 'utf8').includes('/api/schedule');
 };
 
 export function resolveAppRoot(root = projectRoot) {
