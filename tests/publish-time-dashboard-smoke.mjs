@@ -14,7 +14,7 @@ try {
   let registry = emptyRegistry();
   for (const channel of ['naver', 'tistory', 'x', 'reddit']) {
     const revision = registry.revision;
-    registry = addAccount(registry, { channel, handle: `${channel}-smoke`, defaultGoal: 'explain' });
+    registry = addAccount(registry, { channel, handle: channel === 'x' ? 'x_smoke' : `${channel}-smoke`, defaultGoal: 'explain' });
     saveRegistry(registry, revision);
   }
   const accounts = registry.accounts.map(account => ({ id: account.id, handle: account.handle, goal: account.defaultGoal }));
@@ -45,7 +45,7 @@ try {
   await page.locator('[name="publishTime:naver"]').fill('14:20');
   await page.locator('#channel-settings-form button[type="submit"]').click();
   await page.locator('#channel-settings').waitFor({ state: 'hidden' });
-  await page.waitForFunction(() => cache?.settings?.publishTimes?.naver === '14:20');
+  await page.locator('#message').getByText('채널 설정을 저장했습니다.', { exact: false }).waitFor();
   await page.getByRole('button', { name: '원본 상세', exact: true }).click();
   await page.locator('.channel-bulk label input').check();
   await page.getByRole('button', { name: '선택 채널 예약 등록 시작' }).click();
@@ -64,7 +64,7 @@ try {
   await page.waitForFunction(() => document.querySelector('#message')?.textContent?.includes('일부 채널 발행에 실패'));
   const saved = JSON.parse(fs.readFileSync(path.join(dir, 'next', 'jobs.json'), 'utf8'));
   assert.equal(saved.jobs.filter(job => ['naver-smoke', 'tistory-smoke'].includes(job.accountHandle) && job.plannedPublishAt?.endsWith('Z')).length, 2);
-  assert.equal(saved.jobs.find(job => job.accountHandle === 'x-smoke').plannedPublishAt, undefined);
+  assert.equal(saved.jobs.find(job => job.accountHandle === 'x_smoke').plannedPublishAt, undefined);
   await page.reload();
   await page.locator('.channel-publish-time').first().waitFor();
   assert.equal(await page.locator('.channel-publish-time').count(), 2);
@@ -92,9 +92,9 @@ try {
   await page.getByRole('switch', { name: '발행 시각 자동 배정 (기본 꺼짐)' }).check();
   await page.locator('#channel-settings-form button[type="submit"]').click();
   await page.locator('#channel-settings').waitFor({ state: 'hidden' });
+  await page.locator('#message').getByText('채널 설정을 저장했습니다.', { exact: false }).waitFor();
   await page.getByRole('button', { name: '원본 상세', exact: true }).click();
   assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'next', 'settings.json'), 'utf8')).autoSchedule.enabled, true);
-  await page.waitForFunction(() => cache?.settings?.autoSchedule?.enabled === true);
   await page.locator('.channel-bulk label input').check();
   await page.getByRole('button', { name: '선택 채널 예약 등록 시작' }).click();
   const autoDialog = page.getByRole('dialog', { name: '발행 시각 선택' });
@@ -108,7 +108,7 @@ try {
   await page.route('**/api/auto-schedule/preview', route => route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: '미리보기 서비스에 연결할 수 없습니다.' }) }));
   await page.getByRole('button', { name: '선택 채널 예약 등록 시작' }).click();
   const failedDialog = page.getByRole('dialog', { name: '발행 시각 선택' });
-  await failedDialog.getByRole('checkbox', { name: '자동 배정' }).check();
+  await failedDialog.getByRole('checkbox', { name: '자동 배정' }).click();
   await failedDialog.getByRole('alert').getByText('미리보기 서비스에 연결할 수 없습니다.').waitFor();
   assert.equal(await failedDialog.getByRole('checkbox', { name: '자동 배정' }).isChecked(), false);
   await failedDialog.getByRole('button', { name: '취소' }).click();

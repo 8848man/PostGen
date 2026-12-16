@@ -22,6 +22,12 @@ test('posting Chrome starts for one job and closes only that managed instance', 
   assert.equal(closed, 1);
 });
 
-test('posting Chrome refuses an existing debugging port', async () => {
-  await assert.rejects(startPostingChrome('job-3', { isPortOpen: async () => true, launch: () => assert.fail('must not launch') }), /9333 포트를 이미/);
+test('posting Chrome attaches to an existing debugging port and leaves it open', async () => {
+  const options = { isPortOpen: async () => true, launch: () => assert.fail('must not launch') };
+  await startPostingChrome('job-3', options);
+  await startPostingChrome('job-3', options);
+  await assert.rejects(startPostingChrome('job-4', options), /다른 예약 등록 작업/);
+  await stopPostingChrome('job-3', { connect: () => assert.fail('must not close an existing browser') });
+  await startPostingChrome('job-4', options);
+  await stopPostingChrome('job-4', { connect: () => assert.fail('must not close an existing browser') });
 });

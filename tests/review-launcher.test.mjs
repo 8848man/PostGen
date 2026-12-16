@@ -4,7 +4,42 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { checkoutLag, fetchOrigin, resolveAppRoot, resolveDataDir } from '../scripts/open-review.mjs';
+import { EventEmitter } from 'node:events';
+import { checkoutLag, fetchOrigin, openReviewInPostingChrome, resolveAppRoot, resolveDataDir } from '../scripts/open-review.mjs';
+
+test('launcher opens the token URL through the posting Chrome shortcut', () => {
+  const url = 'http://127.0.0.1:1234/#token=abc';
+  const home = path.join(os.tmpdir(), "postgen'user");
+  const shortcut = path.join(home, 'Desktop', '포스팅용 크롬.lnk');
+  const child = Object.assign(new EventEmitter(), { unref() {} });
+  let launched = false;
+  openReviewInPostingChrome(url, {
+    home, platform: 'win32', files: { existsSync: candidate => candidate === shortcut },
+    launch: (command, args, options) => {
+      launched = true;
+      assert.equal(command, 'powershell.exe');
+      assert.equal(options.windowsHide, true);
+      assert(args[3].includes("postgen''user"));
+      assert(args[3].includes(url));
+      return child;
+    }
+  });
+  assert(launched);
+});
+
+test('launcher reports a missing posting Chrome shortcut', () => {
+  const errors = [];
+  const original = console.error;
+  console.error = message => errors.push(message);
+  try {
+    assert.equal(openReviewInPostingChrome('http://127.0.0.1:1234/#token=abc', {
+      home: 'C:\\missing', platform: 'win32', files: { existsSync: () => false },
+      launch: () => assert.fail('must not launch')
+    }), null);
+    assert.match(errors[0], /바로가기를 찾지 못했습니다/);
+    assert.match(errors[0], /붙여 넣으세요/);
+  } finally { console.error = original; }
+});
 
 test('launcher fetches origin and records the successful fetch time', () => {
   const writes = [];

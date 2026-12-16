@@ -67,6 +67,18 @@ export function fetchOrigin(root = projectRoot, runGit = spawnSync, files = fs, 
   } catch { return { ok: false, lastFetchAt }; }
 }
 
+export function openReviewInPostingChrome(url, { home = os.homedir(), files = fs, launch = spawn, platform = process.platform } = {}) {
+  if (platform !== 'win32') { console.error('위 검토 화면 주소를 브라우저에서 여세요.'); return null; }
+  const shortcut = path.join(home, 'Desktop', '포스팅용 크롬.lnk');
+  if (!files.existsSync(shortcut)) { console.error(`바탕화면에서 '포스팅용 크롬' 바로가기를 찾지 못했습니다: ${shortcut}. 위 검토 화면 주소를 브라우저에 붙여 넣으세요. 예약 등록을 하려면 next/README.md의 '포스팅용 크롬 연결'을 따라 바로가기를 준비하세요.`); return null; }
+  const quote = value => `'${value.replaceAll("'", "''")}'`;
+  const browser = launch('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `Start-Process -FilePath ${quote(shortcut)} -ArgumentList ${quote(url)} -WindowStyle Normal`], { stdio: 'ignore', windowsHide: true });
+  browser.on('error', error => console.error(`포스팅용 크롬을 열지 못했습니다: ${error.message}. 위 검토 화면 주소를 브라우저에 붙여 넣으세요.`));
+  browser.on('exit', code => { if (code) console.error(`포스팅용 크롬을 열지 못했습니다(종료 코드 ${code}). 위 검토 화면 주소를 브라우저에 붙여 넣으세요.`); });
+  browser.unref();
+  return browser;
+}
+
 export function startReview({ noBrowser = false, root = projectRoot, env = process.env } = {}) {
   const appRoot = resolveAppRoot(root);
   const fetch = fetchOrigin(appRoot);
@@ -91,11 +103,7 @@ export function startReview({ noBrowser = false, root = projectRoot, env = proce
     console.log(`검토 화면: ${url}`);
     console.log('PostGen을 사용하는 동안 이 창을 열어 두세요. 종료하려면 Ctrl+C를 누르세요.');
     if (noBrowser) return;
-    if (process.platform !== 'win32') { console.error('위 검토 화면 주소를 브라우저에서 여세요.'); return; }
-    const browser = spawn('rundll32.exe', ['url.dll,FileProtocolHandler', url], { stdio: 'ignore', windowsHide: true });
-    browser.on('error', error => console.error(`기본 브라우저를 열지 못했습니다: ${error.message}. 위 검토 화면 주소를 평소 브라우저에 붙여 넣으세요.`));
-    browser.on('exit', code => { if (code) console.error(`기본 브라우저를 열지 못했습니다(종료 코드 ${code}). 위 검토 화면 주소를 평소 브라우저에 붙여 넣으세요.`); });
-    browser.unref();
+    openReviewInPostingChrome(url);
   });
   server.stderr.on('data', part => process.stderr.write(part));
   server.on('error', error => { console.error(`PostGen 서버를 시작하지 못했습니다: ${error.message}. Node.js 설치와 npm install 실행 여부를 확인하세요.`); process.exitCode = 1; });
