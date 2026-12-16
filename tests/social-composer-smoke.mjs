@@ -65,7 +65,7 @@ try {
   // A different signed-in X account stops before typing.
   const other = await browser.newPage();
   await other.setContent(pages.x.replace('@me', '@someone'));
-  await assert.rejects(fillSocialComposer(other, job('x')), /different account/);
+  await assert.rejects(fillSocialComposer(other, job('x')), /account shown on screen: @someone/);
   // A missing composer stops with its name.
   const empty = await browser.newPage();
   await empty.setContent('<p>signed out</p>');

@@ -7,7 +7,7 @@ import { acceptProviderObject } from '../next/provider-result.mjs';
 
 function fixture(channels = ['x']) {
   let registry = emptyRegistry();
-  for (const channel of channels) registry = addAccount(registry, { channel, handle: `${channel}-test`, defaultGoal: '사실을 설명' });
+  for (const channel of channels) registry = addAccount(registry, { channel, handle: channel === 'x' ? 'x_test' : `${channel}-test`, defaultGoal: '사실을 설명' });
   const state = createCampaign(emptyState(), { accounts: registry.accounts.map(account => ({ id: account.id, handle: account.handle, goal: account.defaultGoal })), audience: '독자', sources: [{ id: 'S1', type: 'text', ref: 'selected', text: '검증된 사실 하나' }] });
   return { registry, state };
 }

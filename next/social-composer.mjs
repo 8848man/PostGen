@@ -11,6 +11,13 @@ const TIMEOUT = 15_000;
 class ComposerError extends Error {}
 const fail = message => { throw new ComposerError(message); };
 
+export function xAccountMismatchMessage(visible, expected) {
+  const actual = String(visible || '').match(/@([A-Za-z0-9_]{1,15})(?![A-Za-z0-9_])/)?.[1];
+  return actual && actual.toLowerCase() === expected.toLowerCase()
+    ? null
+    : `X is signed in to a different account than @${expected}; account shown on screen: ${actual ? `@${actual}` : String(visible).trim() || '(unreadable)'}`;
+}
+
 // The first of several candidate selectors that is visible on the page.
 async function firstVisible(scope, selectors, label, timeout = TIMEOUT) {
   const deadline = Date.now() + timeout;
@@ -67,8 +74,9 @@ const composers = {
     const editor = await firstVisible(page, ['[data-testid="tweetTextarea_0"]', 'div[role="textbox"][data-testid^="tweetTextarea"]'], 'X post box');
     const switcher = page.locator('[data-testid="SideNav_AccountSwitcher_Button"]');
     const visible = (await switcher.count()) ? (await switcher.first().innerText().catch(() => '')) : '';
-    const accountVerified = visible ? visible.toLowerCase().includes(`@${job.accountHandle.toLowerCase()}`) : null;
-    if (accountVerified === false) fail(`X is signed in to a different account than @${job.accountHandle}`);
+    const mismatch = visible ? xAccountMismatchMessage(visible, job.accountHandle) : null;
+    const accountVerified = visible ? mismatch === null : null;
+    if (mismatch) fail(mismatch);
     if (paths.length) {
       await page.locator('input[data-testid="fileInput"]').first().setInputFiles(await Promise.all(paths.map(validatedImageUploadPath)));
       await waitForCount(page.locator('[data-testid="attachments"] img, [data-testid="attachments"] [data-testid="tweetPhoto"]'), paths.length, 'X images');

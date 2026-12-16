@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { dataDir } from './profile.mjs';
 
 const CHANNELS = new Set(['naver', 'tistory', 'x', 'linkedin', 'instagram', 'reddit', 'threads']);
+const SOCIAL_CHANNELS = new Set(['x', 'linkedin', 'instagram', 'reddit', 'threads']);
 const SOURCE_TYPES = new Set(['text', 'file', 'url', 'screenshot']);
 const RIGHTS = new Set(['owned', 'licensed', 'public_style']);
 const PRIORITIES = new Set(['required', 'preferred']);
@@ -13,6 +14,10 @@ export function emptyRegistry() { return { schemaVersion: 'account-registry/v1',
 
 function nonempty(value, max = 500) { return typeof value === 'string' && value.trim().length > 0 && value.length <= max; }
 function validId(value) { return typeof value === 'string' && /^[a-zA-Z0-9_-]{1,80}$/.test(value); }
+export function validSocialHandle(channel, handle) {
+  if (!SOCIAL_CHANNELS.has(channel)) return true;
+  return typeof handle === 'string' && (channel === 'x' ? /^[A-Za-z0-9_]{1,15}$/ : /^[A-Za-z0-9._-]{1,80}$/).test(handle);
+}
 
 export function validateRegistry(registry) {
   if (!registry || registry.schemaVersion !== 'account-registry/v1' || !Number.isInteger(registry.revision) || registry.revision < 0 || !Array.isArray(registry.accounts) || !Array.isArray(registry.samples) || (registry.assets !== undefined && !Array.isArray(registry.assets))) throw new Error('Invalid account registry');
@@ -72,6 +77,7 @@ function advance(current, mutate) {
 export function addAccount(current, { channel, handle, defaultGoal }) {
   if (!nonempty(channel, 100) || !nonempty(handle, 200) || !nonempty(defaultGoal)) throw new Error('Channel, handle, and goal are required');
   if (!CHANNELS.has(channel) && !channel.startsWith('mcp:')) throw new Error('Unsupported channel');
+  if (!validSocialHandle(channel, handle)) throw new Error('Use a username without @ or email address as the social account handle');
   if (current.accounts.some(account => account.channel === channel && account.handle === handle)) throw new Error('Account already exists');
   return advance(current, next => { const now = new Date().toISOString(); next.accounts.push({ schemaVersion: 'account-profile/v1', id: crypto.randomUUID(), revision: 0, createdAt: now, updatedAt: now, channel, handle, defaultGoal, defaultSampleId: null }); });
 }

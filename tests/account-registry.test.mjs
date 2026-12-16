@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { emptyRegistry, addAccount, addSample, approveSample, setDefaultSample, resolveAccount, loadRegistry, saveRegistry } from '../skill/postgen/scripts/account-registry.mjs';
+import { emptyRegistry, addAccount, addSample, approveSample, setDefaultSample, resolveAccount, loadRegistry, saveRegistry, validateRegistry } from '../skill/postgen/scripts/account-registry.mjs';
 
 test('golden sample requires approval and stays within its account', () => {
   let registry = addAccount(emptyRegistry(), { channel: 'naver', handle: 'first', defaultGoal: '설명' });
@@ -44,4 +44,21 @@ test('invalid sample rule and duplicate account are rejected', () => {
   assert.throws(() => addAccount(initial, { channel: 'naver', handle: 'same', defaultGoal: '다른 목표' }), /already exists/);
   const withSample = addSample(initial, { accountId: initial.accounts[0].id, sourceType: 'text', sourceRef: 'sample.txt', rights: 'owned' });
   assert.throws(() => approveSample(withSample, withSample.samples[0].id, [{ key: 'tone', value: '차분함', priority: 'unknown' }]), /Invalid golden sample rule/);
+});
+
+test('social account registration accepts usernames and rejects email or @ handles', () => {
+  for (const channel of ['x', 'linkedin', 'instagram', 'reddit', 'threads']) {
+    const registry = addAccount(emptyRegistry(), { channel, handle: 'my_name', defaultGoal: 'share' });
+    assert.equal(registry.accounts[0].handle, 'my_name');
+    for (const handle of ['me@example.com', '@my_name', 'my name']) {
+      assert.throws(() => addAccount(emptyRegistry(), { channel, handle, defaultGoal: 'share' }), /username/);
+    }
+  }
+  assert.throws(() => addAccount(emptyRegistry(), { channel: 'x', handle: 'a'.repeat(16), defaultGoal: 'share' }), /username/);
+});
+
+test('legacy email handles remain readable for migration guidance', () => {
+  const registry = addAccount(emptyRegistry(), { channel: 'x', handle: 'my_name', defaultGoal: 'share' });
+  registry.accounts[0].handle = 'me@example.com';
+  assert.equal(validateRegistry(registry).accounts[0].handle, 'me@example.com');
 });

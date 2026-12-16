@@ -216,6 +216,7 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .posting-account { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid #e1e9f3; }
 .posting-account form { display: flex; gap: 8px; flex: 1 1 360px; }
 .posting-account form input { flex: 1; }
+.posting-account .account-warning { flex-basis: 100%; margin: 0; color: #a13c18; }
 .login-badge { padding: 4px 12px; border-radius: 999px; font-size: 0.85em; }
 .login-badge.logged_in { background: #e3f4ea; color: #17663a; }
 .login-badge.logged_out { background: #fde8e6; color: #a3261b; }
