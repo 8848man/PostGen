@@ -43,9 +43,10 @@ try {
   });
   await page.goto(launch);
   await page.getByRole('button', { name: '초안 검토', exact: true }).click();
-  await page.getByRole('button', { name: '작성 창 채우기' }).waitFor();
+  await page.getByRole('button', { name: '초안 승인', exact: true }).click();
+  await page.getByRole('button', { name: '예약 등록 시작', exact: true }).waitFor();
   assert.equal(await page.getByLabel('공개 시각').count(), 0, 'social channels have no reservation time');
-  await page.getByRole('button', { name: '작성 창 채우기' }).click();
+  await page.getByRole('button', { name: '예약 등록 시작', exact: true }).click();
   await page.waitForFunction(() => document.querySelector('#message')?.textContent?.includes('게시 버튼을 직접 누른 뒤'));
   assert.equal(loadState().jobs[0].schedule.manualPost, true);
   page.on('dialog', dialog => dialog.accept());

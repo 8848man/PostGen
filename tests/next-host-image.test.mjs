@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { imageRunResult, generateHostImage } from '../next/host-image.mjs';
-import { createJob, emptyState, setDraft, approveImagePlan, recordImageCandidate, recordReplacementCandidate, confirmImageCandidate, discardImageCandidate, publishDraftReservation } from '../next/core.mjs';
+import { createJob, emptyState, setDraft, approveImagePlan, recordImageCandidate, recordReplacementCandidate, confirmImageCandidate, discardImageCandidate, approveDraft } from '../next/core.mjs';
 
 test('Codex image output is accepted only from the completed run thread', async () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'postgen-codex-image-'));
@@ -103,7 +103,7 @@ test('regeneration attaches the previous image and keeps it until the new candid
     assert.equal(discarded.jobs[0].draft.images[0].pendingPath, undefined);
     const confirmed = confirmImageCandidate(state, id, 'i1', created);
     assert.equal(confirmed.jobs[0].draft.images[0].generatedPath, created);
-    const published = publishDraftReservation(state, id, '2026-11-21T00:00:00Z', {}, new Date('2026-11-19T00:00:00Z'));
+    const published = approveDraft(state, id, { standardUnverifiedAcknowledged: true });
     assert.equal(published.jobs[0].draft.images[0].generatedPath, created);
     let pending = createJob(emptyState(), { accountId: 'a1', audience: 'reader', goal: 'explain', sources: [source], imageProvider: 'codex' });
     const pendingId = pending.jobs[0].id;

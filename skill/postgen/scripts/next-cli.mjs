@@ -80,8 +80,8 @@ async function run(args) {
     if (imageWarning) process.stderr.write(`Warning: ${imageWarning.message}\n`);
     return generated;
   }
-  if (command === 'approve') return job(update(state => approveDraft(state, id, { conflictAcknowledged: args.includes('--conflicts-reviewed') })), id);
-  if (command === 'schedule') return job(update(state => scheduleJob(state, id, args[2])), id);
+  if (command === 'approve') return job(update(state => approveDraft(state, id, { conflictAcknowledged: args.includes('--conflicts-reviewed'), standardUnverifiedAcknowledged: args.includes('--standard-unverified-ok'), channel: loadRegistry().accounts.find(account => account.id === job(state, id).accountId)?.channel || null })), id);
+  if (command === 'schedule') return job(update(state => scheduleJob(state, id, args[2], new Date(), { channel: loadRegistry().accounts.find(account => account.id === job(state, id).accountId)?.channel || null })), id);
   throw new Error('Usage: next-cli.mjs list|show ID|create < JSON|complete-accounts ID|coverage ID|plan ID < JSON|draft ID < JSON|generate ID [--provider codex|claude]|approve ID [--conflicts-reviewed]|schedule ID ISO_TIME');
 }
 try { process.stdout.write(JSON.stringify(await run(process.argv.slice(2)), null, 2) + '\n'); }

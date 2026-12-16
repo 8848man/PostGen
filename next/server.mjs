@@ -9,7 +9,7 @@ import { postingUrlFor, validatePostingUrl, loginUrlFor, checkLoginStatus, openI
 import { createActivityLog, TRACKED_ROUTES } from './activity.mjs';
 import { discover } from '../skill/postgen/scripts/collect.mjs';
 import { collectSelected } from './sources.mjs';
-import { republishJob, createCampaign, recordModelUsage, setDraftEvaluation, loadState, saveState, acquireDraftLock, releaseDraftLock, setDraft, approveImagePlan, setTextProvider, setImageProvider, setImagePosition, removeImageSuggestion, attachGeneratedImage, recordImageCandidate, recordImageGenerationFailure, recordReplacementCandidate, confirmImageCandidate, discardImageCandidate, acceptImageCheck, approveDraft, reviewDraft, publishDraftReservation, scheduleJob, rescheduleExpired, refreshDue, startPreparation, reviewPreparation, approveEditorChanges, beginScheduleSubmission, markScheduleUnknown, confirmPlatformSchedule, confirmUnknownSchedule, recordPublication, declineImplicitPublication, recordAutomationError, markManualPublication, unmarkManualPublication, cancelJob, retryPublication, pruneOldSources, restoreRetainedSources, archiveStaleCampaigns, setCampaignArchived } from './core.mjs';
+import { republishJob, createCampaign, recordModelUsage, setDraftEvaluation, loadState, saveState, acquireDraftLock, releaseDraftLock, setDraft, approveImagePlan, setTextProvider, setImageProvider, setImagePosition, removeImageSuggestion, attachGeneratedImage, recordImageCandidate, recordImageGenerationFailure, recordReplacementCandidate, confirmImageCandidate, discardImageCandidate, acceptImageCheck, approveDraft, reviewDraft, cancelApproval, scheduleJob, rescheduleExpired, refreshDue, startPreparation, reviewPreparation, approveEditorChanges, beginScheduleSubmission, markScheduleUnknown, confirmPlatformSchedule, confirmUnknownSchedule, recordPublication, declineImplicitPublication, recordAutomationError, markManualPublication, unmarkManualPublication, cancelJob, retryPublication, pruneOldSources, restoreRetainedSources, archiveStaleCampaigns, setCampaignArchived } from './core.mjs';
 import { evaluateDraft } from './evaluate.mjs';
 import { loadAssetsStandard, imageRequest, standardTask } from './assets-standard.mjs';
 import { normalizeUsage, summarizeUsage, describeUsage } from './usage.mjs';
@@ -492,14 +492,18 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, { state, usage: { ...normalizeUsage(job.model, null), subscriptionReason: '호스트 이미지 작업 사용량을 전달받지 못했습니다.' }, check });
     }
     if (url.pathname === '/api/images/accept-check') return json(res, 200, { state: mutateState(current => acceptImageCheck(current, input.jobId, input.imageId)) });
-    if (url.pathname === '/api/approve') return json(res, 200, { state: mutateState(current => approveDraft(current, input.jobId, { conflictAcknowledged: input.conflictAcknowledged === true, standardUnverifiedAcknowledged: input.standardUnverifiedAcknowledged === true })) });
-    if (url.pathname === '/api/publish-reservation') {
+    if (url.pathname === '/api/approve') {
       const job = loadState().jobs.find(item => item.id === input.jobId);
       const channel = loadRegistry().accounts.find(item => item.id === job?.accountId)?.channel || null;
-      return json(res, 200, { state: mutateState(current => publishDraftReservation(current, input.jobId, input.at, { conflictAcknowledged: input.conflictAcknowledged === true, standardUnverifiedAcknowledged: input.standardUnverifiedAcknowledged === true, channel })) });
+      return json(res, 200, { state: mutateState(current => approveDraft(current, input.jobId, { conflictAcknowledged: input.conflictAcknowledged === true, standardUnverifiedAcknowledged: input.standardUnverifiedAcknowledged === true, channel })) });
     }
     if (url.pathname === '/api/draft/review') return json(res, 200, { state: mutateState(current => reviewDraft(current, input.jobId, input.decision, input.note)) });
-    if (url.pathname === '/api/schedule') return json(res, 200, { state: mutateState(current => scheduleJob(current, input.jobId, input.at)) });
+    if (url.pathname === '/api/approval/cancel') return json(res, 200, { state: mutateState(current => cancelApproval(current, input.jobId, { decision: input.decision, note: input.note })) });
+    if (url.pathname === '/api/schedule') {
+      const job = loadState().jobs.find(item => item.id === input.jobId);
+      const channel = loadRegistry().accounts.find(item => item.id === job?.accountId)?.channel || null;
+      return json(res, 200, { state: mutateState(current => scheduleJob(current, input.jobId, input.at, new Date(), { channel })) });
+    }
     if (url.pathname === '/api/planned-publish-time') return json(res, 200, { state: mutateState(current => setPlannedPublishTime(current, input.jobId, input.at)) });
     if (url.pathname === '/api/reschedule') return json(res, 200, { state: mutateState(current => rescheduleExpired(current, input.jobId, input.at, { factsAndLinksReviewed: input.factsAndLinksReviewed === true })) });
     if (url.pathname === '/api/start') return json(res, 200, { state: mutateState(current => startPreparation(current, input.jobId)) });

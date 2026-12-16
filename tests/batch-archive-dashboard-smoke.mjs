@@ -60,9 +60,9 @@ try {
   await page.waitForFunction(() => document.querySelector('#message')?.textContent?.includes('이미지 4장이 준비됐습니다'));
   assert.deepEqual(new Set(batch.jobIds), new Set(target.map(job => job.id)));
 
-  // Publishing checked channels with images still missing is refused with the reason per channel.
-  await page.getByRole('button', { name: '선택 채널 발행' }).click();
-  await page.waitForFunction(() => document.querySelector('#message')?.textContent?.includes('발행할 수 있는 채널이 없습니다'));
+  // Approval of checked channels with images still missing reports each failed channel.
+  await page.getByRole('button', { name: '선택 채널 초안 승인' }).click();
+  await page.waitForFunction(() => document.querySelector('#message')?.textContent?.includes('초안 승인 결과'));
 
   // Progress bar: 1 of 4 images done and half of the average time spent on the second → 37%.
   activity = { averageImageMs: 90_000, activities: [{ id: 'a1', route: '/api/images/generate-batch', label: '이미지 일괄 생성', jobId: null, imageId: null, title: null, detail: '이미지 2/4 생성 중', status: 'running', startedAt: new Date().toISOString(), finishedAt: null, error: null, elapsedMs: 135_000, progress: { done: 1, total: 4, itemElapsedMs: 45_000 } }] };

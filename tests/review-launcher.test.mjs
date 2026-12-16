@@ -57,8 +57,8 @@ test('launcher uses only this checkout and never falls back to a worktree or an 
     const writeScreen = (root, { reservation = true } = {}) => {
       fs.mkdirSync(path.join(root, 'next', 'web'), { recursive: true });
       fs.writeFileSync(path.join(root, 'next', 'web', 'index.html'), '<section class="review-workspace">');
-      fs.writeFileSync(path.join(root, 'next', 'web', 'app.js'), reservation ? "fetch('/api/publish-reservation')" : "fetch('/api/state')");
-      fs.writeFileSync(path.join(root, 'next', 'server.mjs'), reservation ? "'/api/publish-reservation'" : "'/api/state'");
+      fs.writeFileSync(path.join(root, 'next', 'web', 'app.js'), reservation ? "fetch('/api/approve')" : "fetch('/api/state')");
+      fs.writeFileSync(path.join(root, 'next', 'server.mjs'), reservation ? "'/api/schedule'" : "'/api/state'");
     };
     writeScreen(path.join(dir, '.worktrees', 'image-placement-preview'));
     assert.throws(() => resolveAppRoot(dir), /현재 검토 화면 파일을 찾지 못했습니다/);

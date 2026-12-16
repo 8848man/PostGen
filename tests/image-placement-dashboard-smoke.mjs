@@ -64,7 +64,8 @@ try {
   assert.equal(revisionRequest.instructions, '인물의 자세를 바꿔 주세요');
   await page.route('**/api/start', route => route.fulfill({ status: 200, contentType: 'application/json', body: '{}' }));
   await page.route('**/api/prepare-browser', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ sessionId: 'test', loginRequired: true, message: 'Test browser handoff' }) }));
-  await page.getByRole('button', { name: '발행', exact: true }).click();
+  await page.getByRole('button', { name: '초안 승인', exact: true }).click();
+  await page.getByRole('button', { name: '예약 등록 시작', exact: true }).click();
   await page.locator('#message').filter({ hasText: '로그인 후 재개' }).waitFor();
   const published = JSON.parse(fs.readFileSync(path.join(dir, 'next', 'jobs.json'), 'utf8'));
   assert.equal(published.jobs[0].draft.images[0].generatedPath, candidate);
@@ -72,7 +73,7 @@ try {
   assert.equal(published.jobs[0].status, 'awaiting_registration');
   assert.ok(published.jobs[0].approval);
   assert.ok(published.jobs[0].schedule.at);
-  process.stdout.write('Image placement dashboard smoke passed: candidate preview, placement, and one-click reservation action\n');
+  process.stdout.write('Image placement dashboard smoke passed: candidate preview, placement, approval, and reservation action\n');
 } finally {
   if (browser) await browser.close();
   if (child) child.kill();

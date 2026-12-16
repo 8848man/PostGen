@@ -47,31 +47,31 @@ try {
   browser = await chromium.launch({ channel: 'msedge', headless: true });
   const page = await browser.newPage();
   let publishRequests = 0, regenerationRequests = 0;
-  page.on('request', request => { if (request.url().endsWith('/api/publish-reservation')) publishRequests++; if (request.url().endsWith('/api/images/regenerate')) regenerationRequests++; });
-  async function openJob(id) { await page.goto(`${launch}&job=${id}&page=review`); await page.reload(); await page.getByRole('button', { name: '발행', exact: true }).waitFor(); }
+  page.on('request', request => { if (request.url().endsWith('/api/approve')) publishRequests++; if (request.url().endsWith('/api/images/regenerate')) regenerationRequests++; });
+  async function openJob(id) { await page.goto(`${launch}&job=${id}&page=review`); await page.reload(); await page.getByRole('button', { name: '초안 승인', exact: true }).waitFor(); }
   await openJob(ids[0]);
-  const publish = page.getByRole('button', { name: '발행', exact: true });
+  const publish = page.getByRole('button', { name: '초안 승인', exact: true });
   const firstPublishButton = await publish.elementHandle();
   assert.equal(await publish.isEnabled(), true);
   await page.route('**/api/start', route => route.fulfill({ status: 200, contentType: 'application/json', body: '{}' }));
   await page.route('**/api/prepare-browser', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ sessionId: 'test', loginRequired: true, message: 'Test browser handoff' }) }));
   await publish.click();
   const warning = page.getByRole('dialog', { name: '표준 확인' });
-  await warning.getByText('표준 확인이 안된 글입니다. 발행하시겠습니까?').waitFor();
+  await warning.getByText('표준 확인이 안된 글입니다. 초안을 승인하시겠습니까?').waitFor();
   await warning.getByRole('button', { name: '취소' }).click();
   await firstPublishButton.waitForElementState('hidden');
   assert.equal(publishRequests, 0);
   assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'next', 'jobs.json'), 'utf8')).jobs.find(job => job.id === ids[0]).status, 'draft');
   await publish.click();
-  await warning.getByRole('button', { name: '발행' }).click();
-  await page.locator('#message').filter({ hasText: '로그인 후 재개' }).waitFor();
+  await warning.getByRole('button', { name: '초안 승인' }).click();
+  await page.getByRole('button', { name: '예약 등록 시작', exact: true }).waitFor();
   const forced = JSON.parse(fs.readFileSync(path.join(dir, 'next', 'jobs.json'), 'utf8')).jobs.find(job => job.id === ids[0]);
-  assert.equal(forced.status, 'awaiting_registration');
+  assert.equal(forced.status, 'approved');
   assert.equal(forced.approval.standardUnverifiedAcknowledged, true);
   assert.equal(publishRequests, 1);
 
   await openJob(ids[1]);
-  assert.equal(await page.getByRole('button', { name: '발행', exact: true }).getAttribute('aria-disabled'), 'true');
+  assert.equal(await page.getByRole('button', { name: '초안 승인', exact: true }).getAttribute('aria-disabled'), 'true');
   await page.getByText('이미지 1장을 먼저 만들거나 제안에서 제외하세요.').waitFor();
   assert.equal(publishRequests, 1);
 
@@ -84,11 +84,11 @@ try {
   let releasePublish;
   let confirmPublishHeld;
   const publishHeld = new Promise(resolve => { confirmPublishHeld = resolve; });
-  await page.route('**/api/publish-reservation', route => {
+  await page.route('**/api/approve', route => {
     releasePublish = () => route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
     confirmPublishHeld();
   });
-  const busyPublish = page.getByRole('button', { name: '발행', exact: true });
+  const busyPublish = page.getByRole('button', { name: '초안 승인', exact: true });
   await busyPublish.click();
   let heldTimer;
   try {
@@ -98,7 +98,7 @@ try {
   } finally { clearTimeout(heldTimer); }
   assert.equal(await busyPublish.isEnabled(), true);
   await busyPublish.click();
-  await page.getByRole('status').getByText('발행 작업이 진행 중입니다.', { exact: false }).waitFor();
+  await page.getByRole('status').getByText('초안 승인 작업이 진행 중입니다.', { exact: false }).waitFor();
   assert.equal(publishRequests, 2);
   await releasePublish();
   process.stdout.write('Button reasons dashboard smoke passed: unverified standard confirmation, blocked conditions, and in-progress clicks\n');
