@@ -3,6 +3,7 @@ import { socialHandleValid, legacySocialHandleNotice } from './account-handle.js
 const hashParams = new URLSearchParams(location.hash.slice(1));
 const token = hashParams.get('token');
 const message = document.querySelector('#message');
+let noticeTimer;
 let cache;
 let selectedCampaignId = null;
 let selectedJobId = hashParams.get('job');
@@ -14,7 +15,7 @@ function showPage(page) {
   for (const section of document.querySelectorAll('[data-page]')) section.hidden = section.dataset.page !== visiblePage;
   for (const tab of document.querySelectorAll('.page-tab')) { const active = tab.dataset.target === currentPage; tab.classList.toggle('active', active); if (active) tab.setAttribute('aria-current', 'page'); else tab.removeAttribute('aria-current'); }
   document.querySelector('#page-heading').textContent = PAGE_NAMES[currentPage];
-  message.textContent = '';
+  clearNotice();
   rememberSelection();
   if (currentPage === 'schedule') document.querySelector('#schedule-list')?.scrollIntoView();
   else if (currentPage === 'review') document.querySelector('#jobs')?.scrollIntoView();
@@ -148,7 +149,7 @@ function handoffImageCard(job, image) {
     card.append(button('참조 그림 경로 복사', async () => { await navigator.clipboard.writeText(request.referencePaths.join('\n')); say('참조 그림 경로를 복사했습니다. AI 앱에 파일을 첨부하세요.'); }));
   }
   const file = document.createElement('input'); file.type = 'file'; file.accept = 'image/png,image/jpeg,image/webp'; file.setAttribute('aria-label', 'AI 앱에서 저장한 그림 파일');
-  const receive = async selected => { try { await uploadHandoffImage(selected, request.id); await refresh(); say('그림 후보를 가져왔습니다. 미리 본 뒤 확인·연결하세요.'); } catch (error) { say(error.message, 60_000); } };
+  const receive = async selected => { try { await uploadHandoffImage(selected, request.id); await refresh(); say('그림 후보를 가져왔습니다. 미리 본 뒤 확인·연결하세요.'); } catch (error) { say(error.message, 0); } };
   file.onchange = () => receive(file.files[0]);
   card.ondragover = event => { event.preventDefault(); };
   card.ondrop = event => { event.preventDefault(); if (event.dataTransfer.files.length !== 1) return say('그림 한 장만 넣어 주세요.'); receive(event.dataTransfer.files[0]); };
@@ -316,7 +317,7 @@ async function publishChecked(jobs) {
     catch (error) { failures.push(`${channelName(job.id)}: ${error.message}`); }
   }
   await refresh();
-  say(failures.length ? `일부 채널 발행에 실패했습니다.\n${failures.join('\n')}` : `${ready.length}개 채널 발행을 시작했습니다.`, 60_000);
+  say(failures.length ? `일부 채널 발행에 실패했습니다.\n${failures.join('\n')}` : `${ready.length}개 채널 발행을 시작했습니다.`, failures.length ? 0 : 60_000);
 }
 function rememberSelection() { const params = new URLSearchParams({ token }); if (selectedJobId) params.set('job', selectedJobId); params.set('page', currentPage); history.replaceState(null, '', `#${params}`); }
 const statusLabels = { selected: '원본 등록', draft: '초안 검토', approved: '승인됨', awaiting_registration: '예약 준비', preparing: '편집기 준비', review_required: '변경 재검토', ready_to_register: '등록 대기', submitting: '예약 등록 중', registered: '예약 등록됨', verification_due: '공개 확인 필요', published: '발행 확인됨', unknown: '등록 결과 불명확', expired: '예약 만료', cancelled: '취소됨', failed: '실패' };
@@ -390,18 +391,35 @@ async function api(path, data) {
   if (!response.ok) throw new Error(result.error || '요청에 실패했습니다');
   return result;
 }
-function say(text, durationMs = 7000) { message.textContent = text; setTimeout(() => { if (message.textContent === text) message.textContent = ''; }, durationMs); }
+function clearNotice() { clearTimeout(noticeTimer); message.replaceChildren(); }
+function say(text, durationMs = 7000) {
+  clearNotice();
+  const active = document.activeElement;
+  const anchor = active?.isConnected && active !== document.body && active.getClientRects().length
+    ? active.closest('.channel-bulk, form, .publish-row, .actions, .review-actions, .dialog-actions') || active
+    : document.querySelector('#page-heading');
+  if (anchor?.isConnected) anchor.after(message);
+  const body = document.createElement('span'); body.className = 'notice-text'; body.textContent = text;
+  const close = document.createElement('button'); close.type = 'button'; close.className = 'notice-close'; close.textContent = '닫기'; close.setAttribute('aria-label', '알림 닫기'); close.onclick = clearNotice;
+  message.append(body, close);
+  message.scrollIntoView({ block: 'nearest' });
+  if (durationMs > 0) noticeTimer = setTimeout(clearNotice, durationMs);
+}
 function button(label, action, blockedReason = null) {
   const element = document.createElement('button'); element.textContent = label; element.type = 'button';
   let running = false;
+  const getReason = () => typeof blockedReason === 'function' ? blockedReason() : blockedReason;
+  const updateBlocked = () => { const reason = getReason(); element.classList.toggle('blocked-action', !!reason); element.setAttribute('aria-disabled', String(!!reason)); if (reason) element.title = reason; else element.removeAttribute('title'); };
+  updateBlocked();
   element.onclick = async () => {
-    if (running) return say(`${label} 작업이 진행 중입니다. 완료될 때까지 기다려 주세요.`);
-    const reason = typeof blockedReason === 'function' ? blockedReason() : blockedReason;
-    if (reason) return say(reason);
+    if (running) return say(`${label} 작업이 진행 중입니다. 완료될 때까지 기다려 주세요.`, 0);
+    const reason = getReason();
+    if (reason) return say(reason, 0);
     running = true;
+    element.textContent = `${label} 진행 중…`; element.setAttribute('aria-busy', 'true');
     try { await action(); await refresh(); }
-    catch (error) { say(error.message, 60_000); }
-    finally { running = false; }
+    catch (error) { say(error.message, 0); }
+    finally { running = false; element.textContent = label; element.removeAttribute('aria-busy'); if (element.isConnected) updateBlocked(); if (!message.isConnected && message.childNodes.length) { document.querySelector('#page-heading').after(message); message.scrollIntoView({ block: 'nearest' }); } }
   };
   return element;
 }
@@ -479,7 +497,7 @@ function campaignCard(key, allJobs) {
   const title = document.createElement('strong'); title.textContent = `${allJobs[0].projectName ? `${allJobs[0].projectName} · ` : ''}${excerpt(sourceTitle || allJobs[0].draft?.title || '원본 사본 만료', 55)}`;
   const meta = document.createElement('small'); meta.textContent = `${group.length}개 채널 글${off ? ` (꺼진 채널 ${off}개 제외)` : ''} · 원문 ${new Date(writtenAt(allJobs[0])).toLocaleDateString('ko-KR')} · ${allJobs[0].sources.length}개 출처`;
   const progress = document.createElement('span'); progress.className = 'campaign-progress'; progress.textContent = `${stageLabel} · 승인 ${approved}${scheduled ? ` · 예약 ${scheduled}` : ''} · 확인된 발행 ${published}/${group.length}${estimated ? ` · 추정 발행 ${estimated}` : ''}`;
-  item.append(title, meta, progress); item.onclick = () => { message.textContent = ''; selectedCampaignId = key; selectedJobId = null; refresh().catch(error => say(error.message)); };
+  item.append(title, meta, progress); item.onclick = () => { clearNotice(); selectedCampaignId = key; selectedJobId = null; refresh().catch(error => say(error.message, 0)); };
   return item;
 }
 // Show the first `count` cards and scroll for the rest.
@@ -499,7 +517,7 @@ function channelBulkBar(allJobs) {
   const all = document.createElement('label'); const allBox = document.createElement('input'); allBox.type = 'checkbox';
   allBox.disabled = !group.length;
   allBox.checked = group.length > 0 && group.every(job => checkedChannels.has(job.id)); allBox.indeterminate = !allBox.checked && group.some(job => checkedChannels.has(job.id));
-  allBox.onchange = () => { for (const job of group) allBox.checked ? checkedChannels.add(job.id) : checkedChannels.delete(job.id); renderChannelSelection(allJobs); };
+  allBox.onchange = () => { clearNotice(); for (const job of group) allBox.checked ? checkedChannels.add(job.id) : checkedChannels.delete(job.id); renderChannelSelection(allJobs); };
   all.append(allBox, ` 전체 선택 (${checked().length}/${group.length})`);
   const generate = button('선택 채널 초안 생성', async () => {
     const targets = checked().filter(job => ['selected', 'draft'].includes(job.status));
@@ -523,7 +541,12 @@ function channelBulkBar(allJobs) {
     await refresh();
     say(failures.length ? `초안 승인 결과: ${failures.join(' / ')}` : `${targets.length}개 채널 초안을 승인했습니다.`, 60_000);
   }, () => checked().some(job => job.status === 'draft') ? null : '승인할 초안을 선택하세요.');
-  const publish = button('선택 채널 예약 등록 시작', async () => { await publishChecked(checked()); }, () => checked().some(job => job.status === 'approved') ? null : '먼저 초안을 승인하세요.');
+  const publish = button('선택 채널 예약 등록 시작', async () => { await publishChecked(checked()); }, () => {
+    const selected = checked();
+    if (selected.some(job => job.status === 'approved' && !missingImages(job))) return null;
+    if (!selected.length) return '예약 등록할 채널을 선택하세요.';
+    return `예약 등록을 시작할 채널이 없습니다.\n${selected.map(job => `${channelName(job.id)}: ${job.status === 'approved' ? `이미지 ${missingImages(job)}장 미생성` : `${displayStatus(job)} · 초안 승인 필요${missingImages(job) ? ` · 이미지 ${missingImages(job)}장 미생성` : ''}`}`).join('\n')}`;
+  });
   bar.append(all, generate, images, approve, publish);
   return bar;
 }
@@ -532,7 +555,7 @@ function channelPick(job) {
   const wrap = document.createElement('div'); wrap.className = `channel-pick${on ? '' : ' channel-off'}`;
   const box = document.createElement('input'); box.type = 'checkbox'; box.checked = on && checkedChannels.has(job.id); box.disabled = !on; box.setAttribute('aria-label', `${channelName(job.id)} 선택`);
   if (!on) box.title = '채널 설정에서 꺼진 채널입니다';
-  box.onchange = () => { box.checked ? checkedChannels.add(job.id) : checkedChannels.delete(job.id); renderChannelSelection(cache.state.jobs.filter(item => (item.campaignId || item.id) === selectedCampaignId)); };
+  box.onchange = () => { clearNotice(); box.checked ? checkedChannels.add(job.id) : checkedChannels.delete(job.id); renderChannelSelection(cache.state.jobs.filter(item => (item.campaignId || item.id) === selectedCampaignId)); };
   const card = channelCard(job);
   if (!on) { const badge = document.createElement('span'); badge.className = 'channel-off-badge'; badge.textContent = '꺼진 채널'; card.prepend(badge); }
   wrap.append(box, card);
@@ -567,7 +590,7 @@ function channelCard(job) {
   item.append(channel, title, summary, status);
   const planned = job.schedule?.manualPost ? null : job.schedule?.at || job.plannedPublishAt;
   if (planned) { const time = document.createElement('small'); time.className = 'channel-publish-time'; time.textContent = `예약 시각 · ${new Date(planned).toLocaleString('ko-KR')}`; item.append(time); }
-  item.onclick = () => { message.textContent = ''; selectedJobId = job.id; refresh().catch(error => say(error.message)); };
+  item.onclick = () => { clearNotice(); selectedJobId = job.id; refresh().catch(error => say(error.message, 0)); };
   return item;
 }
 function renderAccountSlots(group) {
@@ -631,7 +654,7 @@ async function submitJob(event) {
     delete event.target.dataset.providerEdited;
     await refresh();
     showPage('inbox');
-  } catch (error) { say(error.message); }
+  } catch (error) { say(error.message, 0); }
 }
 let loginStatuses = {}, loginCheckedAt = 0;
 const loginLabels = { logged_in: '로그인됨', logged_out: '로그인 필요', unknown: '확인 불가', checking: '확인 중' };
@@ -647,7 +670,7 @@ function postingAccountRow(entry, account) {
   badge.className = `login-badge ${state}`;
   badge.textContent = loginLabels[state];
   badge.title = state === 'logged_in' ? '포스팅용 크롬에서 포스팅 페이지 열기' : `포스팅용 크롬에서 로그인 페이지 열기${status?.reason ? ` (${status.reason})` : ''}`;
-  badge.onclick = () => openPostingLogin(account.id, state === 'logged_in').catch(error => say(error.message));
+  badge.onclick = () => openPostingLogin(account.id, state === 'logged_in').catch(error => say(error.message, 0));
   const form = document.createElement('form');
   const input = document.createElement('input');
   input.name = 'postingUrl';
@@ -664,7 +687,7 @@ function postingAccountRow(entry, account) {
       say(input.value.trim() ? '포스팅 주소를 저장했습니다.' : '기본 포스팅 주소로 되돌렸습니다.');
       await refresh();
       await checkPostingLogins();
-    } catch (error) { say(error.message); }
+    } catch (error) { say(error.message, 0); }
   };
   row.append(name, badge, form);
   return row;
@@ -776,7 +799,7 @@ async function refresh() {
     const entry = document.createElement('button'); entry.type = 'button'; entry.className = 'pick-card schedule-card';
     const title = document.createElement('strong'); title.textContent = `${channelName(job.id)} · ${job.draft?.title || '초안 생성 전'}`;
     const detail = document.createElement('span'); detail.textContent = job.schedule?.at || job.plannedPublishAt ? new Date(job.schedule?.at || job.plannedPublishAt).toLocaleString('ko-KR') : '시각 미정';
-    entry.append(title, statusBadge(job), detail); entry.onclick = () => { message.textContent = ''; selectedJobId = job.id; refresh().catch(error => say(error.message)); }; scheduleList.append(entry);
+    entry.append(title, statusBadge(job), detail); entry.onclick = () => { clearNotice(); selectedJobId = job.id; refresh().catch(error => say(error.message, 0)); }; scheduleList.append(entry);
   }
   if (!scheduleList.children.length) { const empty = document.createElement('p'); empty.className = 'empty'; empty.textContent = '예약된 글이 없습니다. 초안을 검토하고 발행 시각을 정하세요.'; scheduleList.append(empty); }
   const sourceDetail = document.querySelector('#sources'); sourceDetail.replaceChildren();
@@ -835,7 +858,7 @@ async function refresh() {
       const manual = document.createElement('div'); manual.className = `manual-publication${job.status === 'draft' ? ' before-approval' : ''}`;
       const label = document.createElement('label'); const check = document.createElement('input'); check.type = 'checkbox'; check.checked = job.status === 'published'; label.append(check, ' 수동으로 발행함');
       const hint = document.createElement('small'); hint.textContent = '플랫폼에 직접 올렸다면 체크하세요. URL 없이 이 채널을 발행 완료로 표시합니다.';
-      check.onchange = async () => { const checked = check.checked; if (checked && !confirm(`${channelName(job.id)}의 글을 플랫폼에 직접 게시했습니까? PostGen은 실제 게시 여부를 자동 확인하지 않습니다.`)) { check.checked = false; return; } try { await api(checked ? '/api/publication/manual' : '/api/publication/manual/undo', { jobId: job.id }); await refresh(); say(checked ? '수동 발행 완료로 표시했습니다.' : '수동 발행 표시를 해제했습니다.'); } catch (error) { check.checked = !checked; say(error.message); } };
+      check.onchange = async () => { const checked = check.checked; if (checked && !confirm(`${channelName(job.id)}의 글을 플랫폼에 직접 게시했습니까? PostGen은 실제 게시 여부를 자동 확인하지 않습니다.`)) { check.checked = false; return; } try { await api(checked ? '/api/publication/manual' : '/api/publication/manual/undo', { jobId: job.id }); await refresh(); say(checked ? '수동 발행 완료로 표시했습니다.' : '수동 발행 표시를 해제했습니다.'); } catch (error) { check.checked = !checked; say(error.message, 0); } };
       manual.append(label, hint); article.append(manual);
     }
     if (job.status === 'draft') {
@@ -895,7 +918,7 @@ async function refresh() {
           const select = document.createElement('select'); select.setAttribute('aria-label', `${image.description} 배치 위치`);
           const listLines = imageBlockedLines(paragraphs, job.draft.headings || []);
           for (const [index] of paragraphs.entries()) { const option = document.createElement('option'); option.value = String(index + 1); option.disabled = listLines.has(index) && index + 1 !== image.afterParagraph; option.textContent = `${index + 1}번째 문단 뒤${listLines.has(index) ? ' (선택 불가)' : ''}`; option.selected = index + 1 === image.afterParagraph; select.append(option); }
-          select.onchange = async () => { try { await api('/api/images/position', { jobId: job.id, imageId: image.id, afterParagraph: Number(select.value) }); await refresh(); say('이미지 위치를 저장했습니다.'); } catch (error) { say(error.message); } };
+          select.onchange = async () => { try { await api('/api/images/position', { jobId: job.id, imageId: image.id, afterParagraph: Number(select.value) }); await refresh(); say('이미지 위치를 저장했습니다.'); } catch (error) { say(error.message, 0); } };
           placement.append(select);
           block.append(placement);
         }
@@ -1038,16 +1061,16 @@ async function refresh() {
     jobs.append(article);
   }
 }
-document.querySelector('#account').onsubmit = async event => { event.preventDefault(); const input = Object.fromEntries(new FormData(event.target)); if (!socialHandleValid(input.channel, input.handle)) { say('소셜 계정 ID에는 이메일이나 @가 아닌 사용자명만 입력하세요. X는 영문·숫자·밑줄 1~15자입니다.'); event.target.elements.handle.focus(); return; } try { await api('/api/account', input); event.target.reset(); await refresh(); } catch (error) { say(error.message); } };
-document.querySelector('#settings').onsubmit = async event => { event.preventDefault(); const form = event.target; try { await api('/api/settings', { retentionMonths: Number(form.elements.retentionMonths.value), backgroundNotifications: form.elements.backgroundNotifications.checked, autoImageCheck: form.elements.autoImageCheck.checked, maxImageGenerations: Number(form.elements.maxImageGenerations.value), codexImageModel: form.elements.codexImageModel.value, textProvider: form.elements.textProvider.value, imageProvider: form.elements.imageProvider.value }); await refresh(); say('운영 설정을 저장했습니다.'); } catch (error) { say(error.message); } };
-document.querySelector('#sample').onsubmit = async event => { event.preventDefault(); const input = Object.fromEntries(new FormData(event.target)); try { const result = await api('/api/sample/analyze', input); document.querySelector('#analysis').textContent = JSON.stringify(result.analysis, null, 2); const registry = await api('/api/sample', { ...input, rules: result.analysis.rules }); say('제안 규칙을 확인한 뒤 아래에서 승인하세요.'); await refresh(); } catch (error) { say(error.message); } };
-document.querySelector('#asset').onsubmit = async event => { event.preventDefault(); try { await api('/api/asset', Object.fromEntries(new FormData(event.target))); event.target.reset(); await refresh(); } catch (error) { say(error.message); } };
-document.querySelector('#connector').onsubmit = async event => { event.preventDefault(); const input = Object.fromEntries(new FormData(event.target)); try { input.args = JSON.parse(input.args); await api('/api/connector', input); event.target.reset(); await refresh(); } catch (error) { say(error.message); } };
-document.querySelector('#discover').onclick = async () => { try { const catalog = await api('/api/discover'); const list = document.querySelector('#record-list'); list.replaceChildren(); for (const source of catalog.sources) { const row = document.createElement('label'); const checkbox = document.createElement('input'); checkbox.type = 'checkbox'; checkbox.className = 'record-source'; checkbox.value = source.sourceId; row.append(checkbox, ` ${source.provider}: ${source.preview}`); list.append(row); } } catch (error) { say(error.message); } };
+document.querySelector('#account').onsubmit = async event => { event.preventDefault(); const input = Object.fromEntries(new FormData(event.target)); if (!socialHandleValid(input.channel, input.handle)) { say('소셜 계정 ID에는 이메일이나 @가 아닌 사용자명만 입력하세요. X는 영문·숫자·밑줄 1~15자입니다.'); event.target.elements.handle.focus(); return; } try { await api('/api/account', input); event.target.reset(); await refresh(); } catch (error) { say(error.message, 0); } };
+document.querySelector('#settings').onsubmit = async event => { event.preventDefault(); const form = event.target; try { await api('/api/settings', { retentionMonths: Number(form.elements.retentionMonths.value), backgroundNotifications: form.elements.backgroundNotifications.checked, autoImageCheck: form.elements.autoImageCheck.checked, maxImageGenerations: Number(form.elements.maxImageGenerations.value), codexImageModel: form.elements.codexImageModel.value, textProvider: form.elements.textProvider.value, imageProvider: form.elements.imageProvider.value }); await refresh(); say('운영 설정을 저장했습니다.'); } catch (error) { say(error.message, 0); } };
+document.querySelector('#sample').onsubmit = async event => { event.preventDefault(); const input = Object.fromEntries(new FormData(event.target)); try { const result = await api('/api/sample/analyze', input); document.querySelector('#analysis').textContent = JSON.stringify(result.analysis, null, 2); const registry = await api('/api/sample', { ...input, rules: result.analysis.rules }); say('제안 규칙을 확인한 뒤 아래에서 승인하세요.'); await refresh(); } catch (error) { say(error.message, 0); } };
+document.querySelector('#asset').onsubmit = async event => { event.preventDefault(); try { await api('/api/asset', Object.fromEntries(new FormData(event.target))); event.target.reset(); await refresh(); } catch (error) { say(error.message, 0); } };
+document.querySelector('#connector').onsubmit = async event => { event.preventDefault(); const input = Object.fromEntries(new FormData(event.target)); try { input.args = JSON.parse(input.args); await api('/api/connector', input); event.target.reset(); await refresh(); } catch (error) { say(error.message, 0); } };
+document.querySelector('#discover').onclick = async () => { try { const catalog = await api('/api/discover'); const list = document.querySelector('#record-list'); list.replaceChildren(); for (const source of catalog.sources) { const row = document.createElement('label'); const checkbox = document.createElement('input'); checkbox.type = 'checkbox'; checkbox.className = 'record-source'; checkbox.value = source.sourceId; row.append(checkbox, ` ${source.provider}: ${source.preview}`); list.append(row); } } catch (error) { say(error.message, 0); } };
 document.querySelector('#job').onsubmit = submitJob;
 document.querySelector('#auto-transfer-consent').onclick = async () => {
   if (!confirm('대기열에 직접 넣은 원문 사본만 자동 슬롯에서 Codex(OpenAI) 모델 서비스로 전송합니다. 볼트의 다른 파일은 읽지 않습니다. 이 범위를 승인합니까?')) return;
-  try { await api('/api/auto-publish/transfer-consent', { consent: true }); await refresh(); } catch (error) { say(error.message); }
+  try { await api('/api/auto-publish/transfer-consent', { consent: true }); await refresh(); } catch (error) { say(error.message, 0); }
 };
 document.querySelector('#auto-queue-form').onsubmit = async event => {
   event.preventDefault();
@@ -1057,7 +1080,7 @@ document.querySelector('#auto-queue-form').onsubmit = async event => {
   try {
     await api('/api/auto-publish/queue', { audience: form.elements.audience.value, sources: [text ? { type: 'text', text } : { type: 'file', path: file }] });
     form.reset(); await refresh(); say('원문 사본을 드라이런 대기열에 넣었습니다.');
-  } catch (error) { say(error.message); }
+  } catch (error) { say(error.message, 0); }
 };
 const projectField = document.createElement('label'); projectField.textContent = '프로젝트 표시명 (원본 경로에서 알 수 있으면 자동 적용)'; const projectInput = document.createElement('input'); projectInput.name = 'projectName'; projectInput.maxLength = 80; projectInput.placeholder = '예: PostGen'; projectField.append(projectInput); document.querySelector('#job').querySelector('[name="audience"]').closest('label').before(projectField);
 // 채널 설정 dialog: one switch per channel with how many accounts are registered on it.
@@ -1108,7 +1131,7 @@ document.querySelector('#channel-settings-form').onsubmit = async event => {
     await refresh();
     const off = TOGGLE_CHANNELS.filter(channel => !channels[channel]).map(channel => channelLabels[channel]);
     say(off.length ? `채널 설정을 저장했습니다. 꺼진 채널: ${off.join(', ')}` : '채널 설정을 저장했습니다. 모든 채널이 켜져 있습니다.');
-  } catch (error) { say(error.message, 60_000); }
+  } catch (error) { say(error.message, 0); }
 };
 // Floating activity button: long work runs in the server, so the list comes from /api/activity, not this page.
 const activityStatusLabels = { running: '진행 중', done: '완료', failed: '실패' };
@@ -1168,7 +1191,7 @@ async function refreshActivity() {
   if (!activities.length) { const empty = document.createElement('li'); empty.className = 'activity-empty'; empty.textContent = '진행 중이거나 최근 10분 안에 끝난 작업이 없습니다.'; list.append(empty); }
   // When something finishes, reload the screen data so its result shows without a manual refresh.
   const runningIds = new Set(running.map(entry => entry.id));
-  if ([...lastRunningIds].some(id => !runningIds.has(id))) refresh().catch(error => say(error.message));
+  if ([...lastRunningIds].some(id => !runningIds.has(id))) refresh().catch(error => say(error.message, 0));
   lastRunningIds = runningIds;
   activityTimer = setTimeout(refreshActivity, running.length || activityOpen ? 2000 : 10_000);
 }
@@ -1178,7 +1201,7 @@ document.querySelector('#activity-fab').onclick = () => {
   document.querySelector('#activity-fab').setAttribute('aria-expanded', String(activityOpen));
   refreshActivity();
 };
-refresh().then(checkPostingLogins).catch(error => say(error.message));
+refresh().then(checkPostingLogins).catch(error => say(error.message, 0));
 async function refreshRecommendedSetup() {
   const result = await api('/api/recommended-setup');
   document.querySelector('#recommended-setup-open').textContent = `권장 설정 ${result.ready}/${result.total}`;
@@ -1202,7 +1225,7 @@ async function refreshRecommendedSetup() {
 document.querySelector('#recommended-setup-open').onclick = async () => {
   const dialog = document.querySelector('#recommended-setup');
   dialog.showModal();
-  try { await refreshRecommendedSetup(); } catch (error) { say(error.message); }
+  try { await refreshRecommendedSetup(); } catch (error) { say(error.message, 0); }
 };
 document.querySelector('#recommended-setup-close').onclick = () => document.querySelector('#recommended-setup').close();
 refreshRecommendedSetup().catch(() => { document.querySelector('#recommended-setup-open').textContent = '권장 설정 확인'; });
@@ -1213,5 +1236,5 @@ window.addEventListener('focus', () => { if (Date.now() - loginCheckedAt > 15_00
 setInterval(() => {
   const editing = document.activeElement?.matches('input, textarea, select, [contenteditable="true"]');
   if (editing || document.querySelector('dialog[open]') || document.querySelector('.management[open]')) return;
-  refresh().catch(error => say(error.message));
+  refresh().catch(error => say(error.message, 0));
 }, 60_000);

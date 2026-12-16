@@ -71,14 +71,30 @@ try {
   assert.equal(publishRequests, 1);
 
   await openJob(ids[1]);
-  assert.equal(await page.getByRole('button', { name: '초안 승인', exact: true }).getAttribute('aria-disabled'), 'true');
+  const blockedApprove = page.getByRole('button', { name: '초안 승인', exact: true });
+  assert.equal(await blockedApprove.getAttribute('aria-disabled'), 'true');
+  assert.match(await blockedApprove.getAttribute('title'), /이미지 1장/);
+  await blockedApprove.click({ force: true });
   await page.getByText('이미지 1장을 먼저 만들거나 제안에서 제외하세요.').waitFor();
+  const notice = page.locator('#message');
+  assert.equal(await notice.evaluate(element => { const box = element.getBoundingClientRect(); return box.top >= 0 && box.bottom <= innerHeight; }), true);
+  await page.waitForTimeout(100);
+  assert.equal(await notice.isVisible(), true);
+  await notice.getByRole('button', { name: '알림 닫기' }).click();
+  assert.equal(await notice.isVisible(), false);
+  await page.locator('#channel-jobs .channel-pick > input').check();
+  const bulkPublish = page.getByRole('button', { name: '선택 채널 예약 등록 시작' });
+  assert.equal(await bulkPublish.getAttribute('aria-disabled'), 'true');
+  assert.match(await bulkPublish.getAttribute('title'), /초안 검토.*이미지 1장 미생성/s);
+  await bulkPublish.click({ force: true });
+  await notice.getByText('초안 검토 · 초안 승인 필요 · 이미지 1장 미생성', { exact: false }).waitFor();
+  assert.equal(await notice.evaluate(element => { const box = element.getBoundingClientRect(); return box.top >= 0 && box.bottom <= innerHeight; }), true);
   assert.equal(publishRequests, 1);
 
   await openJob(ids[2]);
   const regenerate = page.getByRole('button', { name: '이 이미지 재생성' });
-  assert.equal(await regenerate.isEnabled(), true);
-  await regenerate.click();
+  assert.equal(await regenerate.getAttribute('aria-disabled'), 'true');
+  await regenerate.click({ force: true });
   await page.getByRole('status').getByText('생성 시도 한도 3회에 도달했습니다.', { exact: false }).waitFor();
   assert.equal(regenerationRequests, 0);
   let releasePublish;
@@ -96,8 +112,9 @@ try {
       heldTimer = setTimeout(() => reject(new Error('Publish request was not held')), 30_000);
     })]);
   } finally { clearTimeout(heldTimer); }
-  assert.equal(await busyPublish.isEnabled(), true);
-  await busyPublish.click();
+  const runningPublish = page.getByRole('button', { name: '초안 승인 진행 중…' });
+  assert.equal(await runningPublish.getAttribute('aria-busy'), 'true');
+  await runningPublish.click();
   await page.getByRole('status').getByText('초안 승인 작업이 진행 중입니다.', { exact: false }).waitFor();
   assert.equal(publishRequests, 2);
   await releasePublish();
