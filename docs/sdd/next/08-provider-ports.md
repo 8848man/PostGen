@@ -152,4 +152,4 @@
 - 결정: [Decisions](07-decisions.md) N-035
 - 구성: [Architecture](05-architecture.md)
 - 검증: [Verification](06-verification.md) "제공자 포트"
-- 흐름·데이터 계약([Workflows](03-workflows.md)·[Data Contracts](04-contracts.md))의 반영은 구현 단계에서 이 문서를 단일 원본으로 맞춘다.
+- 흐름: [Workflows](03-workflows.md) 2절, 데이터 계약: [Data Contracts](04-contracts.md) "제공자 포트 계약"·"넘기기 서버 동작". 두 문서는 이 문서를 요약하며, 다르면 이 문서를 따른다.
