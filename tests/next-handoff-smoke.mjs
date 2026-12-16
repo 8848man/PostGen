@@ -13,7 +13,7 @@ process.env.POSTGEN_DATA_DIR = dir;
 const env = { ...process.env, POSTGEN_DATA_DIR: dir, POSTGEN_ASSETS_CLI: '' };
 let child, browser;
 try {
-  const registry = addAccount(emptyRegistry(), { channel: 'x', handle: 'handoff-test', defaultGoal: '정보 전달' });
+  const registry = addAccount(emptyRegistry(), { channel: 'x', handle: 'handoff_test', defaultGoal: '정보 전달' });
   saveRegistry(registry, 0);
   const account = registry.accounts[0];
   const state = createJob(emptyState(), { accountId: account.id, accountHandle: account.handle, audience: '독자', goal: account.defaultGoal,

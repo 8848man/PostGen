@@ -1,3 +1,5 @@
+import { socialHandleValid, legacySocialHandleNotice } from './account-handle.js';
+
 const hashParams = new URLSearchParams(location.hash.slice(1));
 const token = hashParams.get('token');
 const message = document.querySelector('#message');
@@ -676,6 +678,8 @@ function renderPostingAccounts() {
     const account = cache.registry.accounts.find(item => item.id === entry.accountId);
     if (!account) continue;
     const row = postingAccountRow(entry, account);
+    const legacyNotice = legacySocialHandleNotice(account);
+    if (legacyNotice) { const warning = document.createElement('p'); warning.className = 'account-warning'; warning.textContent = legacyNotice; row.append(warning); }
     if (!channelOn(account.channel)) { row.classList.add('channel-off'); row.title = '채널 설정에서 꺼진 채널입니다. 로그인 확인을 하지 않습니다.'; }
     list.append(row);
   }
@@ -1034,7 +1038,7 @@ async function refresh() {
     jobs.append(article);
   }
 }
-document.querySelector('#account').onsubmit = async event => { event.preventDefault(); try { await api('/api/account', Object.fromEntries(new FormData(event.target))); event.target.reset(); await refresh(); } catch (error) { say(error.message); } };
+document.querySelector('#account').onsubmit = async event => { event.preventDefault(); const input = Object.fromEntries(new FormData(event.target)); if (!socialHandleValid(input.channel, input.handle)) { say('소셜 계정 ID에는 이메일이나 @가 아닌 사용자명만 입력하세요. X는 영문·숫자·밑줄 1~15자입니다.'); event.target.elements.handle.focus(); return; } try { await api('/api/account', input); event.target.reset(); await refresh(); } catch (error) { say(error.message); } };
 document.querySelector('#settings').onsubmit = async event => { event.preventDefault(); const form = event.target; try { await api('/api/settings', { retentionMonths: Number(form.elements.retentionMonths.value), backgroundNotifications: form.elements.backgroundNotifications.checked, autoImageCheck: form.elements.autoImageCheck.checked, maxImageGenerations: Number(form.elements.maxImageGenerations.value), codexImageModel: form.elements.codexImageModel.value, textProvider: form.elements.textProvider.value, imageProvider: form.elements.imageProvider.value }); await refresh(); say('운영 설정을 저장했습니다.'); } catch (error) { say(error.message); } };
 document.querySelector('#sample').onsubmit = async event => { event.preventDefault(); const input = Object.fromEntries(new FormData(event.target)); try { const result = await api('/api/sample/analyze', input); document.querySelector('#analysis').textContent = JSON.stringify(result.analysis, null, 2); const registry = await api('/api/sample', { ...input, rules: result.analysis.rules }); say('제안 규칙을 확인한 뒤 아래에서 승인하세요.'); await refresh(); } catch (error) { say(error.message); } };
 document.querySelector('#asset').onsubmit = async event => { event.preventDefault(); try { await api('/api/asset', Object.fromEntries(new FormData(event.target))); event.target.reset(); await refresh(); } catch (error) { say(error.message); } };

@@ -119,7 +119,7 @@ test('X drafts with no image scenes have no image warning or diagnostic', async 
   process.env.POSTGEN_DATA_DIR = dir; process.env.POSTGEN_NEXT_DIR = env.POSTGEN_NEXT_DIR;
   const cli = (args, input = '') => spawnSync(process.execPath, [path.resolve('skill/postgen/scripts/next-cli.mjs'), ...args], { env, input, encoding: 'utf8' });
   try {
-    const registry = addAccount(emptyRegistry(), { channel: 'x', handle: 'x-account', defaultGoal: 'inform' });
+    const registry = addAccount(emptyRegistry(), { channel: 'x', handle: 'x_account', defaultGoal: 'inform' });
     saveRegistry(registry, 0);
     const created = cli(['create'], JSON.stringify({ accountIds: [registry.accounts[0].id], audience: 'reader', sources: [{ id: 's1', type: 'text', ref: 'user', text: 'source fact' }] }));
     assert.equal(created.status, 0, created.stderr);
