@@ -722,6 +722,13 @@ async function refresh() {
   const assetAccountSelect = document.querySelector('#asset-accounts'); assetAccountSelect.replaceChildren();
   for (const account of cache.registry.accounts) { const option = document.createElement('option'); option.value = account.id; option.disabled = !channelOn(account.channel); option.textContent = `${account.channel} / ${account.handle}${option.disabled ? ' (꺼진 채널)' : ''}`; option.selected = !option.disabled && selectedAccounts.has(account.id); accountSelect.append(option); }
   renderChannelToggles();
+  document.querySelector('#auto-transfer-status').textContent = cache.settings.autoPublish?.modelTransfer?.scope === 'queued-sources' ? `승인됨 · ${new Date(cache.settings.autoPublish.modelTransfer.approvedAt).toLocaleString('ko-KR')} · 대기 원문만 Codex로 전송` : '전송 범위 미승인 · 자동 실행 꺼짐';
+  const autoQueueList = document.querySelector('#auto-queue-list'); autoQueueList.replaceChildren();
+  for (const entry of cache.autoPublishQueue || []) {
+    const row = document.createElement('p'); row.textContent = `${entry.status} · ${entry.source.ref} · ${entry.audience} `;
+    if (entry.status === 'waiting') row.append(button('대기 취소', async () => { await api('/api/auto-publish/queue/remove', { id: entry.id }); await refresh(); }));
+    autoQueueList.append(row);
+  }
   for (const account of cache.registry.accounts) { const option = document.createElement('option'); option.value = account.id; option.textContent = `${account.channel} / ${account.handle}`; sampleAccountSelect.append(option); }
   for (const account of cache.registry.accounts) { const option = document.createElement('option'); option.value = account.id; option.textContent = `${account.channel} / ${account.handle}`; assetAccountSelect.append(option); }
   const samples = document.querySelector('#samples'); samples.replaceChildren();
@@ -795,6 +802,7 @@ async function refresh() {
     const account = cache.registry.accounts.find(item => item.id === job.accountId);
     const title = document.createElement('h3'); title.textContent = job.draft?.title || '새 글 작업'; article.append(title);
     const meta = document.createElement('small'); meta.textContent = `${channelLabels[account?.channel] || '채널'} / ${account?.handle || '?'} · ${displayStatus(job)} · 글 ${{ handoff: 'AI 앱으로 넘기기', claude: 'Claude Code', codex: 'Codex' }[jobTextProvider(job)]} / 이미지 ${job.imageProvider === 'codex' ? 'Codex' : job.imageProvider === 'handoff' ? 'AI 앱으로 넘기기' : '직접 생성·연결'} · ${job.audience}`; article.append(meta);
+    if (job.autoPublish?.dryRun) { const note = document.createElement('p'); note.textContent = job.autoPublish.blocked ? `자동 발행 드라이런 보류: ${job.autoPublish.blocked.reason}` : `자동 발행 드라이런 검사 통과 · 다음 슬롯 ${new Date(job.autoPublish.slotAt).toLocaleString('ko-KR')} · 예약 등록 없음`; article.append(note); }
     article.append(statusBadge(job));
     if (job.status === 'unknown') {
       const warning = document.createElement('p'); warning.className = 'registration-warning';
@@ -1033,6 +1041,20 @@ document.querySelector('#asset').onsubmit = async event => { event.preventDefaul
 document.querySelector('#connector').onsubmit = async event => { event.preventDefault(); const input = Object.fromEntries(new FormData(event.target)); try { input.args = JSON.parse(input.args); await api('/api/connector', input); event.target.reset(); await refresh(); } catch (error) { say(error.message); } };
 document.querySelector('#discover').onclick = async () => { try { const catalog = await api('/api/discover'); const list = document.querySelector('#record-list'); list.replaceChildren(); for (const source of catalog.sources) { const row = document.createElement('label'); const checkbox = document.createElement('input'); checkbox.type = 'checkbox'; checkbox.className = 'record-source'; checkbox.value = source.sourceId; row.append(checkbox, ` ${source.provider}: ${source.preview}`); list.append(row); } } catch (error) { say(error.message); } };
 document.querySelector('#job').onsubmit = submitJob;
+document.querySelector('#auto-transfer-consent').onclick = async () => {
+  if (!confirm('대기열에 직접 넣은 원문 사본만 자동 슬롯에서 Codex(OpenAI) 모델 서비스로 전송합니다. 볼트의 다른 파일은 읽지 않습니다. 이 범위를 승인합니까?')) return;
+  try { await api('/api/auto-publish/transfer-consent', { consent: true }); await refresh(); } catch (error) { say(error.message); }
+};
+document.querySelector('#auto-queue-form').onsubmit = async event => {
+  event.preventDefault();
+  const form = event.target;
+  const text = form.elements.sourceText.value.trim(), file = form.elements.sourcePath.value.trim();
+  if (Boolean(text) === Boolean(file)) return say('원문 또는 파일 경로 중 하나만 입력하세요.');
+  try {
+    await api('/api/auto-publish/queue', { audience: form.elements.audience.value, sources: [text ? { type: 'text', text } : { type: 'file', path: file }] });
+    form.reset(); await refresh(); say('원문 사본을 드라이런 대기열에 넣었습니다.');
+  } catch (error) { say(error.message); }
+};
 const projectField = document.createElement('label'); projectField.textContent = '프로젝트 표시명 (원본 경로에서 알 수 있으면 자동 적용)'; const projectInput = document.createElement('input'); projectInput.name = 'projectName'; projectInput.maxLength = 80; projectInput.placeholder = '예: PostGen'; projectField.append(projectInput); document.querySelector('#job').querySelector('[name="audience"]').closest('label').before(projectField);
 // 채널 설정 dialog: one switch per channel with how many accounts are registered on it.
 function renderChannelToggles() {
@@ -1058,6 +1080,15 @@ function renderChannelToggles() {
     for (let index = 0; index < 3; index++) { const input = document.createElement('input'); input.type = 'time'; input.step = '600'; input.name = `autoSlot:${account.id}:${index}`; input.value = slots[index] || ''; label.append(input); }
     list.append(label);
   }
+  const autoHeading = document.createElement('h3'); autoHeading.textContent = '자동 발행 드라이런 · 계정별'; list.append(autoHeading);
+  for (const account of cache.registry.accounts.filter(item => item.channel === 'naver')) {
+    const config = cache.settings.autoPublish?.accounts?.[account.id] || { enabled: false, slots: ['07:00', '15:00'] };
+    const label = document.createElement('label'); label.className = 'channel-toggle'; label.textContent = `${account.handle} · 자동 초안 (기본 꺼짐)`;
+    const enabled = document.createElement('input'); enabled.type = 'checkbox'; enabled.name = `autoPublish:${account.id}`; enabled.checked = config.enabled; enabled.setAttribute('role', 'switch'); label.append(enabled); list.append(label);
+    const times = document.createElement('label'); times.className = 'channel-default-time'; times.textContent = '슬롯 시각';
+    for (let index = 0; index < 3; index++) { const slot = document.createElement('input'); slot.type = 'time'; slot.step = '600'; slot.name = `publishSlot:${account.id}:${index}`; slot.value = config.slots[index] || ''; times.append(slot); }
+    list.append(times);
+  }
 }
 document.querySelector('#channel-settings-open').onclick = () => { renderChannelToggles(); document.querySelector('#channel-settings').showModal(); };
 document.querySelector('#channel-settings-cancel').onclick = () => document.querySelector('#channel-settings').close('cancel');
@@ -1066,8 +1097,9 @@ document.querySelector('#channel-settings-form').onsubmit = async event => {
   const channels = Object.fromEntries([...document.querySelectorAll('#channel-toggles input[type="checkbox"]')].filter(input => TOGGLE_CHANNELS.includes(input.name)).map(input => [input.name, input.checked]));
   const publishTimes = Object.fromEntries([...document.querySelectorAll('#channel-toggles input[name^="publishTime:"]')].map(input => [input.name.slice('publishTime:'.length), input.value]));
   const accounts = Object.fromEntries(cache.registry.accounts.filter(item => ['naver','tistory'].includes(item.channel)).map(account => [account.id, { slots: [...document.querySelectorAll('#channel-toggles input[name^="autoSlot:"]')].filter(input => input.name.startsWith(`autoSlot:${account.id}:`)).map(input => input.value).filter(Boolean) }]));
+  const autoAccounts = Object.fromEntries(cache.registry.accounts.filter(item => item.channel === 'naver').map(account => [account.id, { enabled: document.querySelector(`#channel-toggles input[name="autoPublish:${account.id}"]`).checked, slots: [...document.querySelectorAll('#channel-toggles input[name^="publishSlot:"]')].filter(input => input.name.startsWith(`publishSlot:${account.id}:`)).map(input => input.value).filter(Boolean) }]));
   try {
-    await api('/api/settings', { channels, publishTimes, autoSchedule: { enabled: document.querySelector('#channel-toggles input[name="autoSchedule"]').checked, accounts } });
+    await api('/api/settings', { channels, publishTimes, autoSchedule: { enabled: document.querySelector('#channel-toggles input[name="autoSchedule"]').checked, accounts }, autoPublish: { accounts: autoAccounts } });
     document.querySelector('#channel-settings').close('save');
     await refresh();
     const off = TOGGLE_CHANNELS.filter(channel => !channels[channel]).map(channel => channelLabels[channel]);

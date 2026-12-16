@@ -136,13 +136,13 @@ try {
     return { text: await progress.innerText(), className: await page.locator('.campaign-card').getAttribute('class') };
   };
   let card = await progressFor(['registered', 'verification_due']);
-  assert.match(card.text, /예약 발행 등록됨 · 예약 2 · 확인된 발행 0\/2/);
+  assert.match(card.text, /예약 발행 등록됨 · 승인 0 · 예약 2 · 확인된 발행 0\/2/);
   assert.match(card.className, /\bscheduled\b/);
   card = await progressFor(['published', 'registered']);
-  assert.match(card.text, /남은 채널 예약 발행 등록됨 · 예약 1 · 확인된 발행 1\/2/);
+  assert.match(card.text, /남은 채널 예약 발행 등록됨 · 승인 0 · 예약 1 · 확인된 발행 1\/2/);
   assert.match(card.className, /\bscheduled\b/);
   card = await progressFor(['registered', 'draft']);
-  assert.match(card.text, /일부 채널 예약 등록됨 · 예약 1 · 확인된 발행 0\/2/);
+  assert.match(card.text, /일부 채널 예약 등록됨 · 승인 0 · 예약 1 · 확인된 발행 0\/2/);
   assert.match(card.className, /\bin-progress\b/);
   card = await progressFor(['published', 'registered'], 0);
   assert.match(card.text, /확인된 발행 0\/2 · 추정 발행 1/);

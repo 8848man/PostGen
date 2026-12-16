@@ -32,12 +32,71 @@ import { averageImageMs, recordImageDuration } from './image-timing.mjs';
 import { recommendedSetup } from './recommended-setup.mjs';
 import { redactSensitiveText } from './redact.mjs';
 import { resolveCodexBinary } from '../skill/postgen/scripts/codex-client.mjs';
+import { enqueueSource, removeQueuedSource, queueView, dueDryRunAccounts, claimDryRunSlot, finishDryRunSlot, nextSlotAt } from './auto-publish.mjs';
 
 const webRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), 'web');
 const token = crypto.randomBytes(24).toString('base64url');
 const notified = new Set();
 const staticFiles = new Map([['/', ['index.html', 'text/html; charset=utf-8']], ['/app.js', ['app.js', 'text/javascript; charset=utf-8']], ['/style.css', ['style.css', 'text/css; charset=utf-8']]]);
 let origin = '';
+let dryRunBusy = false;
+
+function notifyDryRun(body) {
+  if (process.platform !== 'win32') return;
+  const notification = spawn('powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-File', path.join(path.dirname(fileURLToPath(import.meta.url)), 'notify.ps1'), '-Title', 'PostGen 자동 발행 드라이런', '-Body', body], { windowsHide: true, detached: true, stdio: ['pipe', 'ignore', 'ignore'] });
+  notification.stdin.end(`${origin}/#token=${token}\n`); notification.unref();
+}
+
+async function runDryRunSlot(now = new Date()) {
+  if (dryRunBusy) return;
+  const settings = loadSettings();
+  if (!settings.autoPublish.dryRun || settings.autoPublish.modelTransfer?.service !== 'codex' || settings.autoPublish.modelTransfer.scope !== 'queued-sources' || !settings.autoImageCheck) return;
+  const registry = loadRegistry(), accounts = dueDryRunAccounts(now, settings, registry);
+  if (!accounts.length) return;
+  dryRunBusy = true;
+  try {
+    const claim = claimDryRunSlot(now, accounts.map(item => item.id));
+    if (!claim) return;
+    if (!claim.entry) { notifyDryRun('대기 원문이 없어 이번 슬롯을 건너뛰었습니다.'); return; }
+    const { entry, accountIds } = claim;
+    try {
+      const allAccounts = registry.accounts.filter(account => channelEnabled(settings, account.channel));
+      const state = mutateState(current => createCampaign(current, { accounts: allAccounts.map(account => ({ id: account.id, handle: account.handle, goal: account.defaultGoal })), audience: entry.audience, sources: [entry.source], model: 'codex', imageProvider: 'codex', projectName: entry.projectName }));
+      const campaignId = state.jobs.at(-1).campaignId;
+      const jobs = state.jobs.filter(job => job.campaignId === campaignId && accountIds.includes(job.accountId));
+      const jobIds = [];
+      for (const job of jobs) {
+        const target = nextSlotAt(now, settings.autoPublish.accounts[job.accountId].slots);
+        try {
+          await generateJobDraft(job.id, { provider: 'codex' });
+          mutateState(current => approveImagePlan(current, job.id));
+          const draft = loadState().jobs.find(item => item.id === job.id)?.draft;
+          if (!draft?.standard?.sha256 || draft.lengthCheck?.below || !draft.images.length || draft.images.some(image => !image.description)) throw new Error('표준·분량·이미지 장면 검사를 통과하지 못했습니다.');
+          for (const image of draft.images) {
+            await generateOneImage(job.id, image.id);
+            const candidate = loadState().jobs.find(item => item.id === job.id)?.draft?.images.find(item => item.id === image.id);
+            if (candidate?.pendingCheck?.passed !== true) throw new Error('이미지 자동 시각 점검을 통과하지 못했습니다.');
+            mutateState(current => confirmImageCandidate(current, job.id, image.id, candidate.pendingPath));
+          }
+          mutateState(current => {
+            const next = structuredClone(current), item = next.jobs.find(value => value.id === job.id);
+            if (item.diagnostics.some(value => ['source_conflict', 'standard_conflict', 'length_below_standard'].includes(value.code))) throw new Error('출처·지침·분량 충돌이 있습니다.');
+            approveDraft(next, job.id, { channel: 'naver' }); // Validate the normal approval gate without saving approval in a dry run.
+            item.autoPublish = { slotAt: target, holdUntil: new Date(Date.parse(target) - 60 * 60_000).toISOString(), source: 'auto-publish', dryRun: true, checks: ['standard', 'length', 'sources', 'images', 'approval'] };
+            return next;
+          });
+          jobIds.push(job.id);
+          notifyDryRun(`${job.accountHandle}: 드라이런 검사 통과. 이 슬롯이었다면 예약 등록 대상입니다.`);
+        } catch (error) {
+          const reason = String(error.message || error).slice(0, 300);
+          mutateState(current => { const next = structuredClone(current), item = next.jobs.find(value => value.id === job.id); item.autoPublish = { slotAt: target, source: 'auto-publish', dryRun: true, blocked: { reason } }; return next; });
+          notifyDryRun(`${job.accountHandle}: 자동 발행 보류. 검토 화면에서 확인하세요.`);
+        }
+      }
+      finishDryRunSlot(entry.id, { jobIds });
+    } catch (error) { finishDryRunSlot(entry.id, { reason: String(error.message || error).slice(0, 300) }); throw error; }
+  } finally { dryRunBusy = false; }
+}
 
 function json(res, code, value) {
   // Every handler answers through here, even after the page went away, so this closes the activity entry.
@@ -176,7 +235,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && url.pathname === '/api/state') {
       const warnings = [];
       const state = statusState(false, warnings);
-      return json(res, 200, { state, warnings, registry: loadRegistry(), connectors: loadConnectors(), settings: loadSettings(), codexModels: codexModelOptions(loadSettings().codexImageModel), providers: providerAvailability(), postingAccounts: postingAccounts() });
+      return json(res, 200, { state, warnings, registry: loadRegistry(), connectors: loadConnectors(), settings: loadSettings(), autoPublishQueue: queueView(), codexModels: codexModelOptions(loadSettings().codexImageModel), providers: providerAvailability(), postingAccounts: postingAccounts() });
     }
     if (req.method === 'GET' && url.pathname === '/api/recommended-setup') return json(res, 200, await recommendedSetup(loadConnectors()));
     if (req.method === 'GET' && url.pathname === '/api/discover') return json(res, 200, discover(url.searchParams.get('workspace') || process.cwd(), { query: url.searchParams.get('query') || '' }));
@@ -225,7 +284,26 @@ const server = http.createServer(async (req, res) => {
       try { return json(res, 200, { ...(await openInPostingBrowser(target)), url: target }); }
       catch (error) { return json(res, 200, { opened: false, url: target, reason: error.message }); }
     }
-    if (url.pathname === '/api/settings') return json(res, 200, { settings: updateSettings(input) });
+    if (url.pathname === '/api/settings') {
+      if (input.autoPublish?.modelTransfer !== undefined || input.autoPublish?.dryRun === false) throw new Error('Model transfer approval and live publication have separate controls');
+      const registry = loadRegistry();
+      for (const [id, value] of Object.entries(input.autoPublish?.accounts || {})) {
+        const account = registry.accounts.find(item => item.id === id);
+        if (!account || account.channel !== 'naver') throw new Error('Only registered Naver accounts support automatic publication');
+        if (value.enabled && (!account.defaultSampleId || !loadSettings().autoImageCheck)) throw new Error('승인된 대표 샘플과 이미지 자동 점검이 필요합니다.');
+      }
+      return json(res, 200, { settings: updateSettings(input) });
+    }
+    if (url.pathname === '/api/auto-publish/transfer-consent') {
+      if (input.consent !== true) throw new Error('Explicit model transfer consent is required');
+      return json(res, 200, { settings: updateSettings({ autoPublish: { modelTransfer: { service: 'codex', scope: 'queued-sources', approvedAt: new Date().toISOString() } } }) });
+    }
+    if (url.pathname === '/api/auto-publish/queue') {
+      if (!Array.isArray(input.sources) || input.sources.length !== 1 || !['text', 'file'].includes(input.sources[0]?.type)) throw new Error('Queue one selected text or file source');
+      const [source] = await collectSelected(input.sources);
+      return json(res, 200, { entry: enqueueSource({ source, audience: input.audience, projectName: input.projectName }), queue: queueView() });
+    }
+    if (url.pathname === '/api/auto-publish/queue/remove') { removeQueuedSource(input.id); return json(res, 200, { queue: queueView() }); }
     if (url.pathname === '/api/auto-schedule/preview') {
       const settings = loadSettings();
       if (!settings.autoSchedule.enabled) throw new Error('발행 시각 자동 배정이 꺼져 있습니다.');
@@ -608,7 +686,9 @@ server.listen(0, '127.0.0.1', () => {
   origin = `http://127.0.0.1:${server.address().port}`;
   process.stdout.write(`${origin}/#token=${token}\n`);
   statusState(true);
+  runDryRunSlot().catch(error => process.stderr.write(`Automatic dry run failed: ${error.message}\n`));
   setInterval(() => { try { statusState(); } catch (error) { process.stderr.write(`Retention cleanup failed: ${error.message}\n`); } }, 86_400_000).unref();
+  setInterval(() => { runDryRunSlot().catch(error => process.stderr.write(`Automatic dry run failed: ${error.message}\n`)); }, 60_000).unref();
   if (process.platform === 'win32') setInterval(() => {
     try {
       if (!loadSettings().backgroundNotifications && process.env.POSTGEN_BACKGROUND_NOTIFICATIONS !== '1') return;
