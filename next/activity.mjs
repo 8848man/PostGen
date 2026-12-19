@@ -12,6 +12,7 @@ export const TRACKED_ROUTES = {
   '/api/images/regenerate': '이미지 재생성',
   '/api/images/generate-batch': '이미지 일괄 생성',
   '/api/sample/analyze': '골든 샘플 분석',
+  '/api/rule-proposals/generate': '평가 기반 규칙 제안',
   '/api/connector/inspect': 'MCP 서버 확인',
   '/api/prepare-mcp': 'MCP 초안 입력',
   '/api/prepare-browser': '편집기 자동 입력',

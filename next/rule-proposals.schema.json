@@ -1,0 +1,16 @@
+{
+  "type": "object",
+  "properties": {
+    "summary": { "type": "string" },
+    "changes": { "type": "array", "items": { "type": "object", "properties": {
+      "action": { "type": "string", "enum": ["add", "modify", "remove"] },
+      "key": { "type": "string" },
+      "value": { "type": "string" },
+      "priority": { "type": "string", "enum": ["required", "preferred"] },
+      "reason": { "type": "string" },
+      "jobIds": { "type": "array", "items": { "type": "string" } }
+    }, "required": ["action", "key", "value", "priority", "reason", "jobIds"], "additionalProperties": false } }
+  },
+  "required": ["summary", "changes"],
+  "additionalProperties": false
+}
