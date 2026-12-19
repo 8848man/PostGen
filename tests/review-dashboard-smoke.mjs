@@ -211,6 +211,7 @@ try {
   await page.unroute('**/api/state');
   await page.route('**/api/state', async route => { const response = await route.fetch(); const body = await response.json(); body.state.jobs = []; body.registry.accounts = []; await route.fulfill({ response, json: body }); });
   await page.reload();
+  await page.getByRole('dialog', { name: /처음 설정/ }).getByRole('button', { name: '취소' }).click();
   await page.getByRole('button', { name: '작업함', exact: true }).click();
   await page.getByText('등록된 원본이 없습니다. 설정에서 계정을 추가하고 새 원본을 만드세요.').waitFor();
   await page.locator('#campaigns').getByRole('button', { name: '계정 추가' }).click();

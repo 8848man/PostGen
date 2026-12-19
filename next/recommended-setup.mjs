@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { resolveCodexBinary } from '../skill/postgen/scripts/codex-client.mjs';
 import { assetsStandardConfig } from './assets-standard.mjs';
+import { loadRegistry } from '../skill/postgen/scripts/account-registry.mjs';
 
 const present = file => Boolean(file && fs.existsSync(file));
 
@@ -33,12 +34,14 @@ async function postingChromeReady() {
 
 export async function recommendedSetup(connectors = { servers: [] }) {
   const assets = assetsStandardConfig();
+  const registry = loadRegistry();
   const items = [
     { id: 'chrome', ready: await postingChromeReady() },
     { id: 'codex', ready: codexReady() },
     { id: 'claude', ready: claudeReady() },
     { id: 'assets', ready: present(assets.cli) },
-    { id: 'mcp', ready: connectors.servers.some(server => Boolean(server.approvedFingerprint)) }
+    { id: 'mcp', ready: connectors.servers.some(server => Boolean(server.approvedFingerprint)) },
+    { id: 'style', ready: registry.accounts.length > 0 && registry.accounts.every(account => present(assets.cli) || registry.samples.some(sample => sample.accountId === account.id && sample.basis === true)) }
   ];
   return { ready: items.filter(item => item.ready).length, total: items.length, items };
 }
