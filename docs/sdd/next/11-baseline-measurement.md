@@ -1,6 +1,6 @@
 # Baseline Measurement — 수동 경로 2주 기준선 측정 방법
 
-> 상태: 설계(측정 방법). 측정 자체와 아래 "후속 구현"은 아직 하지 않았다.
+> 상태: 측정 방법 설계. 5절 A·B·C·D 자동 수집은 구현했으며 실제 2주 측정은 아직 하지 않았다.
 > 근거: 2026-12-15 사람 결정 ⑥ "수동 경로 2주 기준선 측정(비평 P-02)"(볼트 결정 로그 2026-12-15, `/hub` 대화). 같은 날 결정한 자동 발행 A안(`review-autopublish-a.md`, 저장소 결정 번호는 PR #99에서 07 표에 추가 중)의 **전후 비교 근거**를 남기려는 측정이다.
 > 이 문서는 [Product Brief](01-product-brief.md) 성공 기준의 보조 지표(근거 오류, 큰 수정 횟수)와 [Verification](06-verification.md) 품질 1항(실제 글 기준선)을 측정 절차로 펼친 것이다. 핵심 지표(골든 샘플 규칙 재현도, N-012)의 수집 방식은 바꾸지 않는다.
 
@@ -39,9 +39,9 @@
 | 항목 | 자동 수집 | 지금 코드의 한계 |
 | --- | --- | --- |
 | 1 재생성 | `job.modelUsage`의 `draft`·`plan-and-draft` 항목 수 − 1 | 실패한 호출도 사용량 항목을 남기고 성공·실패를 가르는 필드가 없어 실제보다 많을 수 있다. 수동 기록과 맞춰 보는 상한값으로만 쓴다 |
-| 2 개선 요청·반려 | `job.review` | **마지막 한 건만 남고 다음 초안 저장 때 `null`로 지워진다.** 자동 수집 불가 — 수동 기록 + 후속 구현 B |
-| 3 사람 편집 | `job.draft.revision` − 생성 저장 수 − 편집기 재승인 수로 "사람 저장 횟수"만 근사 | 저장 전후 본문을 남기지 않아 큰 수정인지 작은 수정인지 가를 수 없다 — 수동 기록 + 후속 구현 A |
-| 4 편집기 재승인 | `status`가 `review_required`를 거쳤는지는 남지 않음 | 수동 기록 + 후속 구현 A |
+| 2 개선 요청·반려 | `job.reviewHistory`의 `improvement_requested`·`rejected` 건수 | 기존 글에는 소급 이력이 없다 |
+| 3 사람 편집 | `job.draftHistory`의 `edit` 건수와 제목·소제목 수 변화 | 본문 원문 차이를 새로 저장하지 않아 큰 수정인지 작은 수정인지 전부 가를 수 없다 — 수동 기록이 정본 |
+| 4 편집기 재승인 | `job.draftHistory`의 `editor` 건수 | 기존 글에는 소급 이력이 없다 |
 
 따라서 2주 기준선의 큰 수정 횟수는 **수동 기록을 정본으로 하고**, 자동 값(재생성 수·사람 저장 횟수)은 수동 기록을 맞춰 보는 보조 값으로 쓴다.
 
@@ -62,7 +62,7 @@
 
 ### 3.1 자동 값 — `jobs.json`에서 읽기 전용으로 추출
 
-검토 화면이 쓰는 데이터 폴더의 `next/jobs.json`이 원본이다. 측정을 위해 새 필드를 지금 더하지 않는다. 기간이 끝나면 읽기 전용 추출(후속 구현 C)로 2.1·2.2·2.3의 자동 열을 글마다 한 줄씩 뽑는다. 추출 결과에는 **작업 ID·계정 ID·날짜·숫자만** 넣고 제목·본문·출처 원문은 넣지 않는다.
+검토 화면이 쓰는 데이터 폴더의 `next/jobs.json`이 원본이다. 기간이 끝나면 `npm run cli -- baseline <시작일> <종료일>`로 읽기 전용 CSV를 출력한다. 같은 시작일의 `next/baseline/manual-<시작일>.csv`가 있으면 `jobId`로 결합한다. 추출 결과에는 작업 ID·계정 ID·채널·날짜·상태·숫자·수동 분류값만 넣고 제목·본문·출처 원문·수동 메모는 넣지 않는다. 기존 작업의 이력 필드는 소급 생성되지 않는다.
 
 주의: 데이터 보관 정리(N-011, 보관 1~3개월, 기본 3개월)는 기간이 지난 작업의 원본·기획과 함께 `job.diagnostics`도 비운다(`pruneOldSources`). 시간·사용량·승인 필드는 남지만 2.3의 자동 열이 사라지므로, 추출은 기간이 끝난 직후(보관 기간 안)에 한다. 작업을 보관함으로 옮겨도(`archivedAt`) 추출 대상에서 빠지지 않게 한다.
 
@@ -100,9 +100,9 @@
 
 ## 5. 후속 구현 (선택, 측정 기간 전에 하면 자동 수집이 늘어남)
 
-모두 본문·출처 원문을 새로 저장하지 않는 범위다. 측정 기간 중에는 넣지 않는다(정의가 바뀌므로).
+모두 본문·출처 원문을 새로 저장하지 않는 범위다. 2026-12-19 구현했다. 측정 기간 중 정의와 수집 코드를 바꾸지 않는다.
 
-- **A. 초안 저장 요약 기록**: `setDraft`·`approveEditorChanges` 때 `job.draftHistory`에 `{ revision, at, origin: generate|import|edit|editor, titleChanged, headingCount, paragraphCount, bodyChars, claimCount }`만 덧붙인다(최근 50건). 2.2의 3·4를 규칙으로 판정할 수 있게 된다.
+- **A. 초안 저장 요약 기록**: `setDraft`·`approveEditorChanges` 때 `job.draftHistory`에 `{ revision, at, origin: generate|import|edit|editor, titleChanged, headingCount, paragraphCount, bodyChars, claimCount }`만 덧붙인다(최근 50건). 2.2의 3·4를 규칙으로 판정하는 보조 근거가 된다.
 - **B. 검토 의견 이력 보존**: `reviewDraft`가 `job.review`를 덮어쓰는 대신 `job.reviewHistory`에 `{ decision, at, draftRevision }`을 남긴다(의견 원문은 기존처럼 `job.review`에만). 2.2의 2를 자동으로 셀 수 있다.
 - **C. 읽기 전용 추출 명령**: `npm run cli -- baseline <시작일> <종료일>`이 `jobs.json`을 바꾸지 않고 3.1의 열을 CSV로 출력한다. 수동 기록표가 있으면 `jobId`로 합친다.
 - **D. 생성 소요 시간**: 지금 활동 기록(`next/activity.mjs`)은 메모리에만 있어 재시작하면 사라진다. 모델 호출 사용량 항목에 `durationMs`를 함께 남기면 "기계가 쓴 시간"과 "사람이 쓴 시간"을 나눠 볼 수 있다.

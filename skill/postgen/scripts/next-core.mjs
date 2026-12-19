@@ -231,13 +231,13 @@ export function setCampaignPlan(state, campaignId, plan) {
   return validateState(next);
 }
 
-export function recordModelUsage(state, id, step, usage, { campaign = false, callId = crypto.randomUUID() } = {}) {
+export function recordModelUsage(state, id, step, usage, { campaign = false, callId = crypto.randomUUID(), durationMs = null } = {}) {
   if (!['plan-and-draft','shared-plan','draft','evaluation'].includes(step)) throw new Error('Unknown model usage step');
   const next = structuredClone(validateState(state));
   const target = next.jobs.find(job => job.id === id);
   if (!target) throw new Error('Unknown job');
   const jobs = campaign ? next.jobs.filter(job => job.campaignId === target.campaignId) : [target];
-  const entry = { id: callId, at: new Date().toISOString(), step, usage: structuredClone(usage || { known: false, subscription: null, subscriptionReason: '사용량을 받지 못했습니다.' }) };
+  const entry = { id: callId, at: new Date().toISOString(), step, usage: structuredClone(usage || { known: false, subscription: null, subscriptionReason: '사용량을 받지 못했습니다.' }), ...(Number.isFinite(durationMs) && durationMs >= 0 ? { durationMs: Math.round(durationMs) } : {}) };
   for (const job of jobs) { job.modelUsage = [...(job.modelUsage || []), structuredClone(entry)]; job.updatedAt = entry.at; }
   next.revision++;
   return validateState(next);
@@ -254,7 +254,20 @@ export function setDraftEvaluation(state, id, evaluation, { lengthRule = null } 
   });
 }
 
-export function setDraft(state, id, draft, diagnostics = [], { channel = null } = {}) {
+function draftSummary(job, previous, origin) {
+  const draft = job.draft;
+  return {
+    revision: draft.revision, at: new Date().toISOString(), origin,
+    titleChanged: !!previous && previous.title !== draft.title,
+    headingCount: draft.headings.length,
+    paragraphCount: draft.body.replace(/\r\n/g, '\n').split('\n').filter(line => line.trim()).length,
+    bodyChars: draft.body.length,
+    claimCount: draft.claims.length,
+  };
+}
+
+export function setDraft(state, id, draft, diagnostics = [], { channel = null, origin = 'edit' } = {}) {
+  if (!['generate', 'import', 'edit'].includes(origin)) throw new Error('Invalid draft origin');
   return change(state, id, ['selected','draft'], job => {
     if (!nonempty(draft?.title, 300)) throw new Error('Draft title is required');
     const tags = cleanTags(draft.tags || []);
@@ -262,7 +275,9 @@ export function setDraft(state, id, draft, diagnostics = [], { channel = null } 
     // Positions inside the table of contents or a list move to the subheading / the block before the list.
     const images = (draft.images || []).map(image => ({ ...safeImage(image, job.draft?.images.find(previous => previous.id === image.id)), afterParagraph: settleImagePosition(tagged.body, draft.headings || [], image.afterParagraph + tagged.paragraphShift) }));
     const body = redactSensitiveText(tagged.body);
+    const previous = job.draft;
     job.draft = { title: redactSensitiveText(projectTitle(draft.title, job.projectName || projectNameForSources(job.sources))), tags: tags.map(redactSensitiveText), body, claims: (draft.claims || []).map(claim => ({ ...claim, text: redactSensitiveText(claim.text) })), images, headings: (draft.headings || []).map(redactSensitiveText), imagePlanApproved: job.draft?.imagePlanApproved || false, evaluation: draft.evaluation || null, standard: draft.standard || null, lengthCheck: checkLengthFloor(body, draft.standard?.length), revision: (job.draft?.revision || 0) + 1 };
+    job.draftHistory = [...(job.draftHistory || []), draftSummary(job, previous, origin)].slice(-50);
     job.diagnostics = diagnostics.map(item => ({ ...item, message: redactSensitiveText(item.message) }));
     job.approval = null;
     job.review = null;
@@ -300,6 +315,7 @@ export function reviewDraft(state, id, decision, note) {
   if (!['rejected', 'improvement_requested'].includes(decision) || !nonempty(note, 2000)) throw new Error('A review reason is required');
   return change(state, id, ['draft', 'approved'], job => {
     job.review = { decision, note: redactSensitiveText(note.trim()), at: new Date().toISOString(), draftRevision: job.draft.revision };
+    job.reviewHistory = [...(job.reviewHistory || []), { decision, at: job.review.at, draftRevision: job.draft.revision }];
     job.approval = null;
     job.status = 'draft';
   });
@@ -310,6 +326,7 @@ export function cancelApproval(state, id, { decision = 'cancelled', note = '' } 
   if (decision !== 'cancelled' && !nonempty(note, 2000)) throw new Error('A review reason is required');
   return change(state, id, ['approved'], job => {
     job.review = decision === 'cancelled' ? null : { decision, note: redactSensitiveText(note.trim()), at: new Date().toISOString(), draftRevision: job.draft.revision };
+    if (job.review) job.reviewHistory = [...(job.reviewHistory || []), { decision, at: job.review.at, draftRevision: job.draft.revision }];
     job.approval = null;
     job.status = 'draft';
   });
@@ -543,8 +560,10 @@ export function reviewPreparation(state, id, { editorUrl, visibleAccount, title,
 export function approveEditorChanges(state, id, { factsAndLinksReviewed = false } = {}) {
   return change(state, id, ['review_required'], job => {
     if (!factsAndLinksReviewed) throw new Error('Changed editor content needs a new facts and links review');
+    const previous = job.draft;
     job.draft = { ...job.draft, title: job.editor.title, body: job.editor.body, revision: job.draft.revision + 1 };
     assertSafePublication(job);
+    job.draftHistory = [...(job.draftHistory || []), draftSummary(job, previous, 'editor')].slice(-50);
     job.approval = { ...job.approval, at: new Date().toISOString(), draftRevision: job.draft.revision, factsAndLinksReviewed: true };
     job.status = 'ready_to_register';
   });

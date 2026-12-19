@@ -128,7 +128,7 @@ export async function acceptHandoffResult(state, registry, requestId, text) {
     const length = checkLengthFloor(output.draft.body, request.standard?.length);
     if (length?.below) output.diagnostics.push({ code: 'length_below_standard', message: lengthFloorMessage(length) });
     if (account.channel !== 'x' && !output.draft.images.length) output.diagnostics.push({ code: 'image_scenes_missing', message: '이미지 장면 제안이 없습니다. 이미지를 확인하세요.' });
-    next = setDraft(next, job.id, output.draft, output.diagnostics, { channel: account.channel });
+    next = setDraft(next, job.id, output.draft, output.diagnostics, { channel: account.channel, origin: 'import' });
   }
   next = recordModelUsage(next, job.id, request.stage, usage, { campaign: request.stage === 'shared-plan' });
   const saved = next.jobs.find(item => item.id === job.id);

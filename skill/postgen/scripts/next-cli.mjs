@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import { loadState, saveState, createCampaign, addCampaignAccounts, setCampaignPlan, setDraft, approveDraft, scheduleJob } from './next-core.mjs';
 import { loadRegistry } from './account-registry.mjs';
+import { baselineCsv, manualBaseline } from './baseline.mjs';
 
 function input() {
   const value = fs.readFileSync(0, 'utf8');
@@ -30,6 +31,11 @@ const campaignJobs = (state, id) => state.jobs.filter(item => item.campaignId ==
 async function run(args) {
   const [command, id] = args;
   if (command === 'list') return loadState().jobs.map(item => ({ id: item.id, campaignId: item.campaignId, accountId: item.accountId, accountHandle: item.accountHandle, status: item.status, title: item.draft?.title || null, revision: item.draft?.revision || 0 }));
+  if (command === 'baseline') {
+    const [start, end] = args.slice(1);
+    if (args.length !== 3) throw new Error('Usage: baseline YYYY-MM-DD YYYY-MM-DD');
+    return baselineCsv(loadState(), loadRegistry().accounts, start, end, manualBaseline(start));
+  }
   if (command === 'show') return job(loadState(), id);
   if (command === 'create') {
     const spec = input(), registry = loadRegistry();
@@ -70,7 +76,7 @@ async function run(args) {
     // A host-written draft did not go through the standard prompt, so a supplied standard record is dropped: the draft
     // stays "standard unverified" until it is regenerated with `generate` (or the user confirms it at publication).
     process.stderr.write(draft.standard ? 'Warning: ignored the supplied standard record; host-written drafts stay standard-unverified. Use `generate <jobId>` for a standard-based draft.\n' : 'Note: host-written draft is standard-unverified. Use `generate <jobId>` for a standard-based draft.\n');
-    return job(update(state => setDraft(state, id, { ...draft, standard: null }, [], { channel: account?.channel || null })), id);
+    return job(update(state => setDraft(state, id, { ...draft, standard: null }, [], { channel: account?.channel || null, origin: 'import' })), id);
   }
   if (command === 'generate') {
     const provider = args.includes('--provider') ? args[args.indexOf('--provider') + 1] : undefined;
@@ -82,7 +88,7 @@ async function run(args) {
   }
   if (command === 'approve') return job(update(state => approveDraft(state, id, { conflictAcknowledged: args.includes('--conflicts-reviewed'), standardUnverifiedAcknowledged: args.includes('--standard-unverified-ok'), channel: loadRegistry().accounts.find(account => account.id === job(state, id).accountId)?.channel || null })), id);
   if (command === 'schedule') return job(update(state => scheduleJob(state, id, args[2], new Date(), { channel: loadRegistry().accounts.find(account => account.id === job(state, id).accountId)?.channel || null })), id);
-  throw new Error('Usage: next-cli.mjs list|show ID|create < JSON|complete-accounts ID|coverage ID|plan ID < JSON|draft ID < JSON|generate ID [--provider codex|claude]|approve ID [--conflicts-reviewed]|schedule ID ISO_TIME');
+  throw new Error('Usage: next-cli.mjs list|show ID|baseline YYYY-MM-DD YYYY-MM-DD|create < JSON|complete-accounts ID|coverage ID|plan ID < JSON|draft ID < JSON|generate ID [--provider codex|claude]|approve ID [--conflicts-reviewed]|schedule ID ISO_TIME');
 }
-try { process.stdout.write(JSON.stringify(await run(process.argv.slice(2)), null, 2) + '\n'); }
+try { const result = await run(process.argv.slice(2)); process.stdout.write(typeof result === 'string' ? result : JSON.stringify(result, null, 2) + '\n'); }
 catch (error) { process.stderr.write(`${error.message}\n`); process.exitCode = 1; }
