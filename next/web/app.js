@@ -830,6 +830,13 @@ async function refresh() {
     const title = document.createElement('h3'); title.textContent = job.draft?.title || '새 글 작업'; article.append(title);
     const meta = document.createElement('small'); meta.textContent = `${channelLabels[account?.channel] || '채널'} / ${account?.handle || '?'} · ${displayStatus(job)} · 글 ${{ handoff: 'AI 앱으로 넘기기', claude: 'Claude Code', codex: 'Codex' }[jobTextProvider(job)]} / 이미지 ${job.imageProvider === 'codex' ? 'Codex' : job.imageProvider === 'handoff' ? 'AI 앱으로 넘기기' : '직접 생성·연결'} · ${job.audience}`; article.append(meta);
     if (job.autoPublish?.dryRun) { const note = document.createElement('p'); note.textContent = job.autoPublish.blocked ? `자동 발행 드라이런 보류: ${job.autoPublish.blocked.reason}` : `자동 발행 드라이런 검사 통과 · 다음 슬롯 ${new Date(job.autoPublish.slotAt).toLocaleString('ko-KR')} · 예약 등록 없음`; article.append(note); }
+    if (job.autoPublish?.source === 'auto-publish' && !job.autoPublish.dryRun) {
+      const note = document.createElement('p');
+      note.textContent = job.autoPublish.blocked ? `자동 발행 사람 확인 필요: ${job.autoPublish.blocked.reason}` : job.status === 'approved' ? `자동 검사 통과 · 보류 마감 ${new Date(job.autoPublish.holdUntil).toLocaleString('ko-KR')} · 공개 ${new Date(job.autoPublish.slotAt).toLocaleString('ko-KR')}` : `자동 발행 · ${displayStatus(job)}`;
+      article.append(note);
+      if (job.status === 'approved' && !job.autoPublish.blocked) article.append(button('보류', async () => { await api('/api/auto-publish/hold', { jobId: job.id }); await refresh(); }));
+      if (cache.settings.autoPublish?.accounts?.[job.accountId]?.enabled) article.append(button('이 계정 자동 발행 멈춤', async () => { await api('/api/auto-publish/stop-account', { accountId: job.accountId }); await refresh(); }));
+    }
     article.append(statusBadge(job));
     if (job.status === 'unknown') {
       const warning = document.createElement('p'); warning.className = 'registration-warning';
@@ -982,7 +989,7 @@ async function refresh() {
       if (!(evaluation.ruleScores?.length || evaluation.standardChecks?.length || evaluation.warnings?.length)) { const row = document.createElement('p'); row.textContent = '표시할 평가 항목이 없습니다.'; scores.append(row); }
       article.append(scores);
     }
-    if (job.draft && ['draft','approved'].includes(job.status)) {
+    if (job.draft && ['draft','approved'].includes(job.status) && !(job.status === 'approved' && job.autoPublish?.source === 'auto-publish' && !job.autoPublish.dryRun)) {
       const panel = document.createElement('section'); panel.className = 'publish-panel';
       const title = document.createElement('h4'); title.textContent = job.status === 'draft' ? '초안 승인' : '예약 등록 시작'; panel.append(title);
       const social = SOCIAL_CHANNELS.includes(account?.channel);
