@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveAccount } from '../skill/postgen/scripts/account-registry.mjs';
 import { draftPrompt, generateDraft, generatePlan, planPrompt } from './generate.mjs';
-import { assetsStandardConfig, loadAssetsStandard, standardRecord, standardTask } from './assets-standard.mjs';
+import { assetsStandardConfig, loadAssetsStandard, requireRevisionStandard, standardMissingDiagnostic, standardRecord, standardTask } from './assets-standard.mjs';
 import { projectNameForSources } from './post-metadata.mjs';
 import { redactSensitiveText } from './redact.mjs';
 import { normalizeUsage } from './usage.mjs';
@@ -40,7 +40,10 @@ export async function prepareHandoffRequest(state, registry, jobId, readStandard
   if (requestedStage === 'evaluation' && (job.status !== 'draft' || !job.draft?.standard?.sha256)) throw new Error('표준을 적용한 초안만 평가할 수 있습니다.');
   const stage = requestedStage || (siblings.length > 1 && !job.plan ? 'shared-plan' : siblings.length > 1 ? 'draft' : 'plan-and-draft');
   const existing = job.providerRequest;
-  if (existing?.status === 'open' && existing.stage === stage && Date.parse(existing.expiresAt) > Date.now() && existing.draftRevision === (job.draft?.revision || 0) && existing.planHash === crypto.createHash('sha256').update(JSON.stringify(job.plan)).digest('hex')) return existing;
+  if (existing?.status === 'open' && existing.stage === stage && Date.parse(existing.expiresAt) > Date.now() && existing.draftRevision === (job.draft?.revision || 0) && existing.planHash === crypto.createHash('sha256').update(JSON.stringify(job.plan)).digest('hex')) {
+    if (stage === 'draft' || stage === 'plan-and-draft') requireRevisionStandard(job, existing.standard);
+    return existing;
+  }
   const id = crypto.randomUUID();
   const sources = sourceInput(job);
   let prompt, standard = null, basis = null, evaluationChecks = null;
@@ -56,6 +59,7 @@ export async function prepareHandoffRequest(state, registry, jobId, readStandard
   else {
     const config = assetsStandardConfig();
     standard = await readStandard({ channel: account.channel, task: standardTask(account.channel, job.plan?.angle || job.audience) }, config);
+    requireRevisionStandard(job, standard);
     basis = standard ? null : sampleBasis(registry, account.id);
     prompt = draftPrompt(draftInput(job, account, resolveAccount(registry, account.channel, account.handle).sample, standard, basis));
   }
@@ -123,11 +127,14 @@ export async function acceptHandoffResult(state, registry, requestId, text) {
     next = setCampaignPlan(next, job.campaignId, result.plan);
   }
   if (request.stage === 'draft' || request.stage === 'plan-and-draft') {
+    requireRevisionStandard(job, request.standard);
     const draft = acceptProviderObject(value.draft, schemas.draft, '초안');
     const input = draftInput(job, account, resolveAccount(registry, account.channel, account.handle).sample, null);
     const output = await generateDraft(input, {}, async () => ({ result: draft, usage }));
     output.draft.standard = request.standard;
     output.draft.sampleBasis = request.sampleBasis || null;
+    const missing = standardMissingDiagnostic(request.standard);
+    if (missing) output.diagnostics.push(missing);
     const length = checkLengthFloor(output.draft.body, request.standard?.length);
     if (length?.below) output.diagnostics.push({ code: 'length_below_standard', message: lengthFloorMessage(length) });
     const sampleLength = sampleLengthCheck(output.draft.body, request.sampleRanges ? { ranges: request.sampleRanges } : null);

@@ -36,12 +36,12 @@ Windows에서는 저장소 루트의 `start-postgen-review.cmd`를 더블클릭�
 사용자의 작업 표준 라이브러리(Assets Manager)를 연결하면, 초안 생성마다 채널의 세트(네이버 기본 `naver-blog-post`)를 라이브러리 명령줄로 받아 쓴다. 티스토리는 존댓말 정보형 전용 세트 `tistory-blog-post`를 쓴다(2026-11-25, N-026). MCP 서버는 필요 없다.
 
 ```powershell
-$env:POSTGEN_ASSETS_CLI='D:\projects\assets_manager\app\core\cli.py'   # 없으면 연결하지 않음
+$env:POSTGEN_ASSETS_CLI='D:\projects\assets_manager\app\core\cli.py'   # 선택: 인접 ../assets_manager/app/core/cli.py를 자동 탐색
 # 선택: $env:POSTGEN_ASSETS_SET_NAVER='naver-blog-post'; $env:POSTGEN_ASSETS_SET_TISTORY='tistory-blog-post'; $env:POSTGEN_ASSETS_PYTHON='python'
 npm run next:chrome
 ```
 
-- PostGen은 `python cli.py standard "<채널> 블로그 포스트: <공통 기획 각도>" --set <세트> --no-gate --json`을 실행한다. 같은 라이브러리 상태면 같은 지침이 나온다. 연결해 두었는데 실패하면 표준 없이 쓰지 않고 생성을 멈춘다.
+- PostGen은 `POSTGEN_ASSETS_CLI`가 없으면 인접 `../assets_manager/app/core/cli.py`를 찾아 쓴다. 둘 다 없으면 표준 없는 설치로 동작하고 초안에 `standard_missing` 진단을 남긴다. 표준이 있던 초안을 다시 쓸 때 새 표준을 불러오지 못하면 기존 초안을 보존한다. 연결된 경우 `python cli.py standard "<채널> 블로그 포스트: <공통 기획 각도>" --set <세트> --no-gate --json`을 실행한다. 같은 라이브러리 상태면 같은 지침이 나온다. 연결해 두었는데 실패하면 표준 없이 쓰지 않고 생성을 멈춘다.
 - 초안: 표준이 기본 규칙이다. 계정 골든 샘플 규칙은 계정별 차이만 더하며, 충돌하면 표준을 따르고 `standard_conflict` 진단을 남긴다. 출력은 PostGen JSON(본문은 기호 없는 문단, 소제목은 `headings`)이고, 표준의 승인 단계·파일 경로·출력 형식 지시는 쓰지 않는다.
 - 평가: 표준의 "출력 전 자가 점검" 항목마다 통과 여부와 이유를 `standardChecks`로 받는다.
 - 이미지: 초안의 이미지 자리마다 표준의 ImageGen 요청서 형식과 참조 원본 경로를 사용한다. 차트·도식은 표준이 지정한 그래프 원본만, 삽화는 삽화 원본만 첨부한다. 이미지 AI가 Codex면 이를 CLI에 전달해 생성 후보를 만들고, 사용자가 화면에서 미리 본 후 `초안 승인`으로 연결한다. 직접 생성·연결을 고르면 요청서를 클립보드에 복사해 다른 호스트에서 사용할 수 있다.

@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { assetsStandardConfig } from '../next/assets-standard.mjs';
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const reviewMarker = 'class="review-workspace"';
@@ -86,7 +87,8 @@ export function startReview({ noBrowser = false, root = projectRoot, env = proce
   const behind = checkoutLag(appRoot);
   if (behind) console.warn(`PostGen 코드가 origin/master보다 ${behind}개 커밋 뒤에 있습니다. 최신 검토 화면을 쓰려면 이 작업 폴더를 갱신하세요.`);
   const dataDir = resolveDataDir(env);
-  const childEnv = { ...env, ...(dataDir ? { POSTGEN_DATA_DIR: dataDir } : {}), POSTGEN_BROWSER_CDP_ENDPOINT: 'http://127.0.0.1:9333' };
+  const cli = assetsStandardConfig(env, appRoot).cli;
+  const childEnv = { ...env, ...(dataDir ? { POSTGEN_DATA_DIR: dataDir } : {}), ...(cli ? { POSTGEN_ASSETS_CLI: cli } : {}), POSTGEN_BROWSER_CDP_ENDPOINT: 'http://127.0.0.1:9333' };
   const server = spawn(process.execPath, [path.join(appRoot, 'next', 'server.mjs')], { cwd: appRoot, env: childEnv, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
   let buffer = '';
   let opened = false;

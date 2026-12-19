@@ -90,6 +90,7 @@ test('CLI drafts drop a supplied standard record and generate uses the standard 
     assert.equal(drafted.status, 0, drafted.stderr);
     assert.match(drafted.stderr, /ignored the supplied standard record/);
     assert.equal(loadState().jobs[0].draft.standard, null);
+    assert(loadState().jobs[0].diagnostics.some(item => item.code === 'standard_missing'));
 
     const { generateJobDraft } = await import('../next/draft-job.mjs');
     const standard = { set: 'naver-blog-post', title: 'standard', sha256: 'b'.repeat(64), text: 'rules', files: [], imageTemplate: null, chartReference: null, checks: [] };
@@ -102,6 +103,13 @@ test('CLI drafts drop a supplied standard record and generate uses the standard 
     assert.equal(prompted.standard, standard);
     const job = loadState().jobs[0];
     assert.equal(job.draft.standard.sha256, standard.sha256);
+    let called = false;
+    await assert.rejects(generateJobDraft(created.id, {}, {
+      standard: async () => null,
+      draft: async () => { called = true; throw new Error('must not write'); }
+    }), /standard is unavailable/);
+    assert.equal(called, false);
+    assert.equal(loadState().jobs[0].draft.standard.sha256, standard.sha256);
     assert.deepEqual(job.diagnostics.filter(item => item.code === 'image_scenes_missing'), [{ code: 'image_scenes_missing', message: 'Draft has no image scene suggestions; review images before approving.' }]);
     assert.deepEqual(job.modelUsage.map(entry => entry.step), ['plan-and-draft']);
     assert.deepEqual(usageEntries.map(entry => entry.step), ['plan-and-draft']);
