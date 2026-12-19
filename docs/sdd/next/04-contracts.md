@@ -44,13 +44,14 @@
 
 N-034의 `next-settings/v1.autoSchedule`은 `{ enabled, accounts: { <accountId>: { slots: [HH:mm] } } }`이며 기본 `enabled=false`다. 채널별 하루 상한은 네이버 3·티스토리 2로 고정한다. 슬롯은 로컬 10분 단위이며 07:00 이상 23:00 미만이다. `plannedPublishMeta`는 `{ source: auto|manual, ruleVersion, backlog, batchId, previousAt }`로 배정 출처와 되돌릴 값을 기록한다. 자동 배정 미리보기는 상태·설정 revision과 함께 제시하고, 저장 시 동일 revision과 슬롯 결과를 다시 검사한다. 등록된 예약은 되돌리기 대상이 아니다. "`발행` 승인 전에는 등록하지 않는다"는 N-036 뒤 "`예약 등록 시작` 전에는"이다.
 
-## 자동 발행 (N-037, 2단계 코드 구현·실계정 비활성)
+## 자동 발행 (N-037, 2·4단계 코드 구현·실계정 비활성)
 
 - 설정: `next-settings/v1.autoPublish = { accounts: { <accountId>: { enabled, slots: [HH:mm] } }, modelTransfer, notify }`. 단위는 게시 계정이고 기본 `enabled=false`, 기본 `slots`는 `07:00`·`15:00`이다. `modelTransfer = { service: 'codex', approvedAt, scope: 'queued-sources' }`는 사람이 승인한 모델 전송 범위(대기열 원문 → Codex(OpenAI)만)다. 채널이 꺼져 있으면(`channels`, N-032) 그 채널 계정의 스위치는 효과가 없다. 자동 계정은 `autoImageCheck`가 켜져 있어야 한다.
 - 대기열: 사람이 넣은 원문만 담는다. 자동 슬롯은 대기열 밖의 볼트 파일을 읽지 않는다.
 - 작업 기록: 자동 글은 새 상태 없이 `approved`(자동 검사 통과, 보류 창)로 두고 `job.autoPublish = { slotAt, holdUntil, source: 'auto-publish', checks: [...] }`를 남긴다. `job.approval`과 `job.schedule`의 `source`도 `auto-publish`다. `holdUntil`(공개 1시간 전)이 지나면 서버가 `scheduleJob` → `/api/start` → `/api/prepare-browser`를 부른다.
 - 보류는 `approved → draft`(사유 `held`, 메모 선택), 취소는 기존 `cancelJob`이다. `사람 확인 필요`는 `draft` + `job.autoPublish.blocked = { reason }`이다. 연속 2회 실패로 스스로 멈춘 계정은 스위치를 끄고 사유를 설정에 남긴다.
 - 평가: `job.feedback = { rating: 'good'|'ok'|'bad', note, at }`. 규칙 변경 제안은 계정 레지스트리 옆 `rule-proposals`(제안·근거 작업 ID·상태)에 두고, 사람이 승인하면 기존 골든 샘플 규칙 버전 고정 경로로 새 버전을 만든다. 자동 반영하지 않는다.
+- 구현: `rule-proposals.json`에 계정·대표 샘플 ID/버전·근거 작업 ID/평가 시각·제안 상태를 저장한다. 평가 5건 또는 첫 평가 후 7일에 제안을 요청할 수 있으며 제안 시 제목·평가·메모·기존 규칙만 모델에 보낸다. 승인 전에 근거 평가와 대표 샘플 버전이 그대로인지 검사한다. 사람이 편집한 최종 규칙은 기존 샘플의 출처·권한을 이어받은 새 승인 샘플에 고정하고 대표 샘플을 그 버전으로 바꾼다.
 - 휴대폰용 경로는 PC 검토 화면과 다른 경로·기기별로 폐기할 수 있는 토큰을 쓰고 Tailscale 사설망 주소에만 연다. 허용 동작은 미리 보기·보류·취소·계정 자동 발행 끄기·평가 입력이다. 포스팅용 크롬의 9333 포트는 PC 밖에 열지 않는다(N-038).
 - 알림은 n8n으로 계정·슬롯·이유·조치 한 줄만 보내고 본문·출처를 넣지 않는다.
 - 모든 자동 동작은 `next/activity.mjs` 활동 기록에 남긴다.

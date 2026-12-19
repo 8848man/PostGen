@@ -33,6 +33,7 @@ import { recommendedSetup } from './recommended-setup.mjs';
 import { redactSensitiveText } from './redact.mjs';
 import { resolveCodexBinary } from '../skill/postgen/scripts/codex-client.mjs';
 import { enqueueSource, removeQueuedSource, queueView, dueDryRunAccounts, claimDryRunSlot, finishDryRunSlot, nextSlotAt, liveAutoPublishEnabled, dueHeldJobs, holdAutoJob, recordAutoFailure } from './auto-publish.mjs';
+import { recordFeedback, eligibleFeedback, loadRuleProposals, saveRuleProposals, proposeRules, approveRuleProposal } from './rule-proposals.mjs';
 
 const webRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), 'web');
 const token = crypto.randomBytes(24).toString('base64url');
@@ -41,6 +42,7 @@ const staticFiles = new Map([['/', ['index.html', 'text/html; charset=utf-8']], 
 let origin = '';
 let dryRunBusy = false;
 let heldRunBusy = false;
+const proposalBusy = new Set();
 
 function notifyDryRun(body) {
   if (process.platform !== 'win32') return;
@@ -306,7 +308,9 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && url.pathname === '/api/state') {
       const warnings = [];
       const state = statusState(false, warnings);
-      return json(res, 200, { state, warnings, registry: loadRegistry(), connectors: loadConnectors(), settings: loadSettings(), autoPublishQueue: queueView(), codexModels: codexModelOptions(loadSettings().codexImageModel), providers: providerAvailability(), postingAccounts: postingAccounts() });
+      const ruleProposals = loadRuleProposals().proposals;
+      const feedbackReady = Object.fromEntries(loadRegistry().accounts.map(account => { const item = eligibleFeedback(state, account.id, ruleProposals); return [account.id, { count: item.jobs.length, ready: item.ready }]; }));
+      return json(res, 200, { state, warnings, registry: loadRegistry(), connectors: loadConnectors(), settings: loadSettings(), autoPublishQueue: queueView(), ruleProposals, feedbackReady, codexModels: codexModelOptions(loadSettings().codexImageModel), providers: providerAvailability(), postingAccounts: postingAccounts() });
     }
     if (req.method === 'GET' && url.pathname === '/api/recommended-setup') return json(res, 200, await recommendedSetup(loadConnectors()));
     if (req.method === 'GET' && url.pathname === '/api/discover') return json(res, 200, discover(url.searchParams.get('workspace') || process.cwd(), { query: url.searchParams.get('query') || '' }));
@@ -409,6 +413,45 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/sample/analyze') return json(res, 200, { analysis: await analyzeSample(input) });
     if (url.pathname === '/api/sample/approve') return json(res, 200, { registry: mutateRegistry(current => approveSample(current, input.sampleId, input.rules)) });
     if (url.pathname === '/api/sample/default') return json(res, 200, { registry: mutateRegistry(current => setDefaultSample(current, input.accountId, input.sampleId)) });
+    if (url.pathname === '/api/feedback') return json(res, 200, { state: mutateState(current => recordFeedback(current, input.jobId, input.rating, input.note)) });
+    if (url.pathname === '/api/rule-proposals/generate') {
+      const accountId = input.accountId;
+      if (proposalBusy.has(accountId)) throw new Error('이 계정의 제안을 만드는 중입니다.');
+      proposalBusy.add(accountId);
+      try {
+        const proposal = await proposeRules(loadState(), loadRegistry(), loadRuleProposals(), accountId);
+        const current = loadRuleProposals();
+        if (current.proposals.some(item => item.accountId === accountId && item.status === 'proposed')) throw new Error('이미 대기 중인 제안이 있습니다.');
+        const fresh = eligibleFeedback(loadState(), accountId, current.proposals);
+        if (!fresh.ready || proposal.evidence.some(entry => !fresh.jobs.some(job => job.id === entry.jobId && job.feedback.at === entry.feedbackAt))) throw new Error('평가가 바뀌었습니다. 다시 제안하세요.');
+        current.proposals.push(proposal); saveRuleProposals(current);
+        return json(res, 200, { proposal });
+      } finally { proposalBusy.delete(accountId); }
+    }
+    if (url.pathname === '/api/rule-proposals/approve') {
+      const current = loadRuleProposals();
+      const proposal = current.proposals.find(item => item.id === input.proposalId);
+      if (!proposal) throw new Error('제안을 찾을 수 없습니다.');
+      const registry = loadRegistry();
+      const existing = registry.samples.find(item => item.derivedFromProposalId === proposal.id);
+      if (existing) {
+        proposal.status = 'approved'; proposal.approvedAt = existing.updatedAt; proposal.sampleId = existing.id;
+        saveRuleProposals(current);
+        return json(res, 200, { registry, proposal });
+      }
+      const approved = approveRuleProposal(registry, loadState(), proposal, input.rules);
+      saveRegistry(approved.registry, registry.revision);
+      proposal.status = 'approved'; proposal.approvedAt = approved.approvedAt; proposal.sampleId = approved.sampleId;
+      saveRuleProposals(current);
+      return json(res, 200, { registry: approved.registry, proposal });
+    }
+    if (url.pathname === '/api/rule-proposals/reject') {
+      const current = loadRuleProposals(), proposal = current.proposals.find(item => item.id === input.proposalId);
+      if (proposal?.status !== 'proposed') throw new Error('검토 대기 제안이 아닙니다.');
+      if (loadRegistry().samples.some(item => item.derivedFromProposalId === proposal.id)) throw new Error('이미 승인된 제안입니다. 새로고침하세요.');
+      proposal.status = 'rejected'; proposal.rejectedAt = new Date().toISOString(); saveRuleProposals(current);
+      return json(res, 200, { proposal });
+    }
     if (url.pathname === '/api/asset') {
       if (!loadRegistry().accounts.some(account => account.id === input.accountId)) throw new Error('Unknown asset account');
       const storedPath = await importAsset(input.path);
@@ -771,6 +814,10 @@ server.listen(0, '127.0.0.1', () => {
   setInterval(() => { runHeldJobs().catch(error => process.stderr.write(`Automatic reservation failed: ${error.message}\n`)); }, 60_000).unref();
   if (process.platform === 'win32') setInterval(() => {
     try {
+      for (const job of statusState().jobs.filter(item => item.status === 'published' && item.autoPublish?.source === 'auto-publish' && !item.autoPublish.dryRun && !item.feedback && !item.publication?.feedbackRequestedAt)) {
+        mutateState(current => { const next = structuredClone(current), published = next.jobs.find(item => item.id === job.id); if (published?.status === 'published' && !published.feedback && !published.publication.feedbackRequestedAt) published.publication.feedbackRequestedAt = new Date().toISOString(); return next; });
+        notifyDryRun(`${job.accountHandle}: 공개 시각이 지났습니다. 검토 화면에서 글을 확인하고 평가해 주세요.`);
+      }
       if (!loadSettings().backgroundNotifications && process.env.POSTGEN_BACKGROUND_NOTIFICATIONS !== '1') return;
       for (const job of statusState().jobs.filter(item => ['awaiting_registration','unknown','verification_due'].includes(item.status))) {
         if (notified.has(job.id)) continue;
