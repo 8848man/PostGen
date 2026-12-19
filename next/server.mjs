@@ -32,7 +32,7 @@ import { averageImageMs, recordImageDuration } from './image-timing.mjs';
 import { recommendedSetup } from './recommended-setup.mjs';
 import { redactSensitiveText } from './redact.mjs';
 import { resolveCodexBinary } from '../skill/postgen/scripts/codex-client.mjs';
-import { enqueueSource, removeQueuedSource, queueView, dueDryRunAccounts, claimDryRunSlot, finishDryRunSlot, nextSlotAt } from './auto-publish.mjs';
+import { enqueueSource, removeQueuedSource, queueView, dueDryRunAccounts, claimDryRunSlot, finishDryRunSlot, nextSlotAt, liveAutoPublishEnabled, dueHeldJobs, holdAutoJob, recordAutoFailure } from './auto-publish.mjs';
 
 const webRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), 'web');
 const token = crypto.randomBytes(24).toString('base64url');
@@ -40,18 +40,21 @@ const notified = new Set();
 const staticFiles = new Map([['/', ['index.html', 'text/html; charset=utf-8']], ['/app.js', ['app.js', 'text/javascript; charset=utf-8']], ['/account-handle.js', ['account-handle.js', 'text/javascript; charset=utf-8']], ['/style.css', ['style.css', 'text/css; charset=utf-8']]]);
 let origin = '';
 let dryRunBusy = false;
+let heldRunBusy = false;
 
 function notifyDryRun(body) {
   if (process.platform !== 'win32') return;
-  const notification = spawn('powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-File', path.join(path.dirname(fileURLToPath(import.meta.url)), 'notify.ps1'), '-Title', 'PostGen 자동 발행 드라이런', '-Body', body], { windowsHide: true, detached: true, stdio: ['pipe', 'ignore', 'ignore'] });
+  const title = liveAutoPublishEnabled(loadSettings()) ? 'PostGen 자동 발행' : 'PostGen 자동 발행 드라이런';
+  const notification = spawn('powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-File', path.join(path.dirname(fileURLToPath(import.meta.url)), 'notify.ps1'), '-Title', title, '-Body', body], { windowsHide: true, detached: true, stdio: ['pipe', 'ignore', 'ignore'] });
   notification.stdin.end(`${origin}/#token=${token}\n`); notification.unref();
 }
 
 async function runDryRunSlot(now = new Date()) {
   if (dryRunBusy) return;
   const settings = loadSettings();
-  if (!settings.autoPublish.dryRun || settings.autoPublish.modelTransfer?.service !== 'codex' || settings.autoPublish.modelTransfer.scope !== 'queued-sources' || !settings.autoImageCheck) return;
-  const registry = loadRegistry(), accounts = dueDryRunAccounts(now, settings, registry);
+  const live = liveAutoPublishEnabled(settings);
+  if ((!settings.autoPublish.dryRun && !live) || settings.autoPublish.modelTransfer?.service !== 'codex' || settings.autoPublish.modelTransfer.scope !== 'queued-sources' || !settings.autoImageCheck) return;
+  const registry = loadRegistry(), accounts = dueDryRunAccounts(now, settings, registry).filter(account => !live || settings.autoPublish.liveApproval.accountId === account.id);
   if (!accounts.length) return;
   dryRunBusy = true;
   try {
@@ -68,10 +71,11 @@ async function runDryRunSlot(now = new Date()) {
       for (const job of jobs) {
         const target = nextSlotAt(now, settings.autoPublish.accounts[job.accountId].slots);
         try {
+          if (live && (settings.autoPublish.accounts[job.accountId].slots.length !== 1 || !loadState().jobs.some(item => item.accountId === job.accountId && item.registration?.verified))) throw new Error('실계정 예약 확인과 하루 1슬롯 설정이 필요합니다.');
           await generateJobDraft(job.id, { provider: 'codex' });
           mutateState(current => approveImagePlan(current, job.id));
           const draft = loadState().jobs.find(item => item.id === job.id)?.draft;
-          if (!draft?.standard?.sha256 || draft.lengthCheck?.below || !draft.images.length || draft.images.some(image => !image.description)) throw new Error('표준·분량·이미지 장면 검사를 통과하지 못했습니다.');
+          if (!draft?.standard?.sha256 || draft.lengthCheck?.below || !draft.images.length || draft.images.some(image => !image.description) || (live && !draft.tags?.length)) throw new Error('표준·분량·이미지 장면·네이버 태그 검사를 통과하지 못했습니다.');
           for (const image of draft.images) {
             await generateOneImage(job.id, image.id);
             const candidate = loadState().jobs.find(item => item.id === job.id)?.draft?.images.find(item => item.id === image.id);
@@ -81,21 +85,88 @@ async function runDryRunSlot(now = new Date()) {
           mutateState(current => {
             const next = structuredClone(current), item = next.jobs.find(value => value.id === job.id);
             if (item.diagnostics.some(value => ['source_conflict', 'standard_conflict', 'length_below_standard'].includes(value.code))) throw new Error('출처·지침·분량 충돌이 있습니다.');
-            approveDraft(next, job.id, { channel: 'naver' }); // Validate the normal approval gate without saving approval in a dry run.
-            item.autoPublish = { slotAt: target, holdUntil: new Date(Date.parse(target) - 60 * 60_000).toISOString(), source: 'auto-publish', dryRun: true, checks: ['standard', 'length', 'sources', 'images', 'approval'] };
-            return next;
+            if (live && (!liveAutoPublishEnabled(loadSettings()) || loadSettings().autoPublish.accounts[job.accountId]?.enabled !== true)) throw new Error('자동 발행 설정이 변경됐습니다.');
+            const approved = approveDraft(next, job.id, { channel: 'naver' });
+            const saved = approved.jobs.find(value => value.id === job.id);
+            if (!live) { saved.status = 'draft'; saved.approval = null; }
+            else saved.approval.source = 'auto-publish';
+            saved.autoPublish = { slotAt: target, holdUntil: new Date(Date.parse(target) - 60 * 60_000).toISOString(), source: 'auto-publish', dryRun: !live, checks: ['standard', 'length', 'sources', 'images', 'approval'] };
+            return approved;
           });
           jobIds.push(job.id);
-          notifyDryRun(`${job.accountHandle}: 드라이런 검사 통과. 이 슬롯이었다면 예약 등록 대상입니다.`);
+          notifyDryRun(live ? `${job.accountHandle}: 자동 검사 통과. 보류 창이 열렸습니다.` : `${job.accountHandle}: 드라이런 검사 통과. 이 슬롯이었다면 예약 등록 대상입니다.`);
         } catch (error) {
           const reason = String(error.message || error).slice(0, 300);
-          mutateState(current => { const next = structuredClone(current), item = next.jobs.find(value => value.id === job.id); item.autoPublish = { slotAt: target, source: 'auto-publish', dryRun: true, blocked: { reason } }; return next; });
-          notifyDryRun(`${job.accountHandle}: 자동 발행 보류. 검토 화면에서 확인하세요.`);
+          mutateState(current => { const next = structuredClone(current), item = next.jobs.find(value => value.id === job.id); item.autoPublish = { slotAt: target, source: 'auto-publish', dryRun: !live, blocked: { reason } }; return next; });
+          if (live) recordLiveFailure(job, reason);
+          if (!live) notifyDryRun(`${job.accountHandle}: 자동 발행 보류. 검토 화면에서 확인하세요.`);
         }
       }
       finishDryRunSlot(entry.id, { jobIds });
     } catch (error) { finishDryRunSlot(entry.id, { reason: String(error.message || error).slice(0, 300) }); throw error; }
   } finally { dryRunBusy = false; }
+}
+
+function recordLiveFailure(job, reason) {
+  mutateState(current => recordAutoFailure(current, job.id, reason));
+  const settings = loadSettings(), account = settings.autoPublish.accounts[job.accountId];
+  if (!account) return;
+  const failures = (account.consecutiveFailures || 0) + 1;
+  updateSettings({ autoPublish: { accounts: { [job.accountId]: { ...account, consecutiveFailures: failures, ...(failures >= 2 ? { enabled: false, disabledReason: String(reason).slice(0, 300) } : {}) } } } });
+  notifyDryRun(`${job.accountHandle}: 자동 예약 실패. 검토 화면에서 확인하세요.`);
+}
+
+async function runHeldJobs(now = new Date()) {
+  if (heldRunBusy) return;
+  const settings = loadSettings();
+  const jobs = dueHeldJobs(loadState(), settings, now);
+  if (!jobs.length) return;
+  heldRunBusy = true;
+  try {
+    for (const job of jobs) {
+      try {
+        const account = loadRegistry().accounts.find(item => item.id === job.accountId);
+        if (!account || account.channel !== 'naver') throw new Error('Automatic registration account is unavailable');
+        if (job.status === 'approved') mutateState(current => {
+          const next = scheduleJob(current, job.id, job.autoPublish.slotAt, new Date(), { channel: 'naver' });
+          next.jobs.find(item => item.id === job.id).schedule.source = 'auto-publish';
+          return next;
+        });
+        // A failed preparation can be tried once more, but a submission with an
+        // uncertain result is never retried: it could create a duplicate post.
+        for (let attempt = 0; attempt < 2; attempt++) {
+          let submitted = false;
+          try {
+            if (loadState().jobs.find(item => item.id === job.id).status === 'awaiting_registration') mutateState(current => startPreparation(current, job.id));
+            const current = loadState().jobs.find(item => item.id === job.id);
+            const managedChrome = process.env.POSTGEN_BROWSER_CDP_ENDPOINT === 'http://127.0.0.1:9333';
+            if (managedChrome) await startPostingChrome(job.id);
+            const opened = await openEditor({ ...current, channel: 'naver' }, editorUrlFor(account));
+            if (opened.loginRequired) throw new Error('로그인 확인이 필요합니다.');
+            mutateState(state => reviewPreparation(state, job.id, opened.editor));
+            const prepared = loadState().jobs.find(item => item.id === job.id);
+            if (prepared.status !== 'ready_to_register') throw new Error('편집기 내용이 승인된 초안과 달라 사람 확인이 필요합니다.');
+            const beforeSubmit = loadSettings();
+            if (!liveAutoPublishEnabled(beforeSubmit) || beforeSubmit.autoPublish.accounts[job.accountId]?.enabled !== true || beforeSubmit.autoPublish.liveApproval.accountId !== job.accountId) throw new Error('자동 발행 설정이 변경됐습니다.');
+            const result = await submitPlatformReservation(opened.sessionId, { ...prepared, channel: 'naver' }, async () => { mutateState(state => beginScheduleSubmission(state, job.id)); submitted = true; });
+            if (!submitted) throw new Error('Platform submission did not start');
+            if (!result.verified) { mutateState(state => markScheduleUnknown(state, job.id, result.reason || 'Reservation not verified')); throw new Error('예약 결과가 불명확하여 재시도하지 않습니다.'); }
+            mutateState(state => confirmPlatformSchedule(state, job.id, result));
+            const latest = loadSettings().autoPublish.accounts[job.accountId];
+            updateSettings({ autoPublish: { accounts: { [job.accountId]: { ...latest, consecutiveFailures: 0, disabledReason: null } } } });
+            notifyDryRun(`${job.accountHandle}: 플랫폼 예약이 확인됐습니다.`);
+            break;
+          } catch (error) {
+            const current = loadState().jobs.find(item => item.id === job.id);
+            if (submitted && current.status === 'submitting') mutateState(state => markScheduleUnknown(state, job.id, error.message || String(error)));
+            if (attempt === 0 && !submitted && ['awaiting_registration', 'preparing'].includes(current.status)) continue;
+            recordLiveFailure(job, error.message || String(error));
+            break;
+          } finally { await stopPostingChrome(job.id); }
+        }
+      } catch (error) { recordLiveFailure(job, error.message || String(error)); }
+    }
+  } finally { heldRunBusy = false; }
 }
 
 function json(res, code, value) {
@@ -285,7 +356,7 @@ const server = http.createServer(async (req, res) => {
       catch (error) { return json(res, 200, { opened: false, url: target, reason: error.message }); }
     }
     if (url.pathname === '/api/settings') {
-      if (input.autoPublish?.modelTransfer !== undefined || input.autoPublish?.dryRun === false) throw new Error('Model transfer approval and live publication have separate controls');
+      if (input.autoPublish?.modelTransfer !== undefined || input.autoPublish?.dryRun !== undefined || input.autoPublish?.liveApproval !== undefined) throw new Error('Model transfer approval and live publication have separate controls');
       const registry = loadRegistry();
       for (const [id, value] of Object.entries(input.autoPublish?.accounts || {})) {
         const account = registry.accounts.find(item => item.id === id);
@@ -304,6 +375,12 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, { entry: enqueueSource({ source, audience: input.audience, projectName: input.projectName }), queue: queueView() });
     }
     if (url.pathname === '/api/auto-publish/queue/remove') { removeQueuedSource(input.id); return json(res, 200, { queue: queueView() }); }
+    if (url.pathname === '/api/auto-publish/hold') return json(res, 200, { state: mutateState(current => holdAutoJob(current, input.jobId, input.note || '')) });
+    if (url.pathname === '/api/auto-publish/stop-account') {
+      const settings = loadSettings(), account = settings.autoPublish.accounts[input.accountId];
+      if (!account) throw new Error('Automatic publication account not found');
+      return json(res, 200, { settings: updateSettings({ autoPublish: { accounts: { [input.accountId]: { ...account, enabled: false } } } }) });
+    }
     if (url.pathname === '/api/auto-schedule/preview') {
       const settings = loadSettings();
       if (!settings.autoSchedule.enabled) throw new Error('발행 시각 자동 배정이 꺼져 있습니다.');
@@ -579,6 +656,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/approval/cancel') return json(res, 200, { state: mutateState(current => cancelApproval(current, input.jobId, { decision: input.decision, note: input.note })) });
     if (url.pathname === '/api/schedule') {
       const job = loadState().jobs.find(item => item.id === input.jobId);
+      if (job?.status === 'approved' && job.autoPublish?.source === 'auto-publish' && !job.autoPublish.dryRun) throw new Error('자동 발행 글은 보류 창 이후 서버가 예약합니다. 보류하려면 보류 버튼을 사용하세요.');
       const channel = loadRegistry().accounts.find(item => item.id === job?.accountId)?.channel || null;
       return json(res, 200, { state: mutateState(current => scheduleJob(current, input.jobId, input.at, new Date(), { channel })) });
     }
@@ -687,8 +765,10 @@ server.listen(0, '127.0.0.1', () => {
   process.stdout.write(`${origin}/#token=${token}\n`);
   statusState(true);
   runDryRunSlot().catch(error => process.stderr.write(`Automatic dry run failed: ${error.message}\n`));
+  runHeldJobs().catch(error => process.stderr.write(`Automatic reservation failed: ${error.message}\n`));
   setInterval(() => { try { statusState(); } catch (error) { process.stderr.write(`Retention cleanup failed: ${error.message}\n`); } }, 86_400_000).unref();
   setInterval(() => { runDryRunSlot().catch(error => process.stderr.write(`Automatic dry run failed: ${error.message}\n`)); }, 60_000).unref();
+  setInterval(() => { runHeldJobs().catch(error => process.stderr.write(`Automatic reservation failed: ${error.message}\n`)); }, 60_000).unref();
   if (process.platform === 'win32') setInterval(() => {
     try {
       if (!loadSettings().backgroundNotifications && process.env.POSTGEN_BACKGROUND_NOTIFICATIONS !== '1') return;

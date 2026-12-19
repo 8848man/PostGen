@@ -44,7 +44,7 @@
 
 N-034의 `next-settings/v1.autoSchedule`은 `{ enabled, accounts: { <accountId>: { slots: [HH:mm] } } }`이며 기본 `enabled=false`다. 채널별 하루 상한은 네이버 3·티스토리 2로 고정한다. 슬롯은 로컬 10분 단위이며 07:00 이상 23:00 미만이다. `plannedPublishMeta`는 `{ source: auto|manual, ruleVersion, backlog, batchId, previousAt }`로 배정 출처와 되돌릴 값을 기록한다. 자동 배정 미리보기는 상태·설정 revision과 함께 제시하고, 저장 시 동일 revision과 슬롯 결과를 다시 검사한다. 등록된 예약은 되돌리기 대상이 아니다. "`발행` 승인 전에는 등록하지 않는다"는 N-036 뒤 "`예약 등록 시작` 전에는"이다.
 
-## 자동 발행 (N-037, 구현 전)
+## 자동 발행 (N-037, 2단계 코드 구현·실계정 비활성)
 
 - 설정: `next-settings/v1.autoPublish = { accounts: { <accountId>: { enabled, slots: [HH:mm] } }, modelTransfer, notify }`. 단위는 게시 계정이고 기본 `enabled=false`, 기본 `slots`는 `07:00`·`15:00`이다. `modelTransfer = { service: 'codex', approvedAt, scope: 'queued-sources' }`는 사람이 승인한 모델 전송 범위(대기열 원문 → Codex(OpenAI)만)다. 채널이 꺼져 있으면(`channels`, N-032) 그 채널 계정의 스위치는 효과가 없다. 자동 계정은 `autoImageCheck`가 켜져 있어야 한다.
 - 대기열: 사람이 넣은 원문만 담는다. 자동 슬롯은 대기열 밖의 볼트 파일을 읽지 않는다.

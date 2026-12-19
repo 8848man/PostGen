@@ -74,3 +74,36 @@ export function finishDryRunSlot(entryId, { jobIds = [], reason = null } = {}) {
   for (const event of queue.events.filter(item => item.entryId === entryId && item.status === 'claimed')) { event.status = entry.status; event.reason = reason; }
   saveAutoQueue(queue);
 }
+
+// Live publication is gated separately from the account switches. Existing installations
+// stay in dry-run mode until the first live account and trial scope are approved.
+export function liveAutoPublishEnabled(settings) {
+  return settings.autoPublish?.dryRun === false && settings.autoPublish?.liveApproval?.enabled === true;
+}
+
+export function dueHeldJobs(state, settings, now = new Date()) {
+  if (!liveAutoPublishEnabled(settings)) return [];
+  return state.jobs.filter(job => ['approved', 'awaiting_registration', 'preparing'].includes(job.status) && job.autoPublish?.source === 'auto-publish' && !job.autoPublish.dryRun && !job.autoPublish.blocked &&
+    settings.autoPublish.accounts?.[job.accountId]?.enabled === true &&
+    settings.autoPublish.liveApproval.accountId === job.accountId &&
+    Number.isFinite(Date.parse(job.autoPublish.holdUntil)) && Date.parse(job.autoPublish.holdUntil) <= now.getTime() &&
+    Date.parse(job.autoPublish.slotAt) > now.getTime() + 10 * 60_000);
+}
+
+export function holdAutoJob(state, id, note = '', now = new Date()) {
+  const next = structuredClone(state), job = next.jobs.find(item => item.id === id);
+  if (job?.status !== 'approved' || job.autoPublish?.source !== 'auto-publish' || job.autoPublish.dryRun || Date.parse(job.autoPublish.holdUntil) <= now.getTime()) throw new Error('Automatic publication hold window has closed');
+  job.status = 'draft'; job.approval = null;
+  job.autoPublish = { ...job.autoPublish, heldAt: now.toISOString(), blocked: { reason: 'held', note: String(note).slice(0, 2000) } };
+  return next;
+}
+
+export function recordAutoFailure(state, id, reason, now = new Date()) {
+  const next = structuredClone(state), job = next.jobs.find(item => item.id === id);
+  if (!job?.autoPublish || job.autoPublish.source !== 'auto-publish') throw new Error('Not an automatic publication job');
+  job.autoPublish = { ...job.autoPublish, failedAt: now.toISOString(), blocked: { reason: String(reason).slice(0, 300) } };
+  if (!job.submission?.startedAt && ['approved', 'awaiting_registration', 'preparing', 'review_required', 'ready_to_register'].includes(job.status)) {
+    job.status = 'draft'; job.approval = null; job.schedule = null; job.editor = null;
+  }
+  return next;
+}
