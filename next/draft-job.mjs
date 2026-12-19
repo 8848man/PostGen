@@ -8,6 +8,7 @@ import { projectNameForSources } from './post-metadata.mjs';
 import { assetsStandardConfig, loadAssetsStandard, standardRecord, standardTask } from './assets-standard.mjs';
 import { checkLengthFloor, lengthFloorMessage } from '../skill/postgen/scripts/length-rule.mjs';
 import { redactSensitiveText } from './redact.mjs';
+import { sampleBasis, sampleLengthCheck } from './sample-basis.mjs';
 
 function mutateState(fn) {
   const current = loadState();
@@ -40,8 +41,9 @@ export async function generateJobDraft(jobId, { provider, model } = {}, deps = {
   }
   // The task is the shared plan's angle, so the library can also pick related past outputs as examples.
   const standard = await readStandard({ channel: account.channel, task: standardTask(account.channel, job.plan?.angle || job.audience) }, config);
+  const basis = standard ? null : sampleBasis(registry, account.id);
   const revisionRequest = job.review && job.draft ? { decision: job.review.decision, note: job.review.note, previousTitle: job.draft.title, previousBody: job.draft.body.slice(0, 12_000), previousBodyTruncated: job.draft.body.length > 12_000 } : null;
-  const generationInput = { sources: modelSources, account, sample, audience: job.audience, goal: job.goal, plan: job.plan, standard, revisionRequest, projectName: job.projectName || projectNameForSources(job.sources) };
+  const generationInput = { sources: modelSources, account, sample, audience: job.audience, goal: job.goal, plan: job.plan, standard, sampleBasis: basis, revisionRequest, projectName: job.projectName || projectNameForSources(job.sources) };
   const step = shared ? 'draft' : 'plan-and-draft';
   let output;
   const started = performance.now();
@@ -49,9 +51,12 @@ export async function generateJobDraft(jobId, { provider, model } = {}, deps = {
   catch (error) { mutateState(latest => recordModelUsage(latest, job.id, step, error.usage, { durationMs: performance.now() - started })); throw error; }
   const durationMs = performance.now() - started;
   output.draft.standard = standardRecord(standard);
+  output.draft.sampleBasis = basis?.record || null;
   // Reported at generation too (next-cli `generate` prints diagnostics); the review screen reads draft.lengthCheck.
   const length = checkLengthFloor(output.draft.body, output.draft.standard?.length);
   if (length?.below) output.diagnostics.push({ code: 'length_below_standard', message: lengthFloorMessage(length) });
+  const sampleLength = sampleLengthCheck(output.draft.body, basis);
+  if (sampleLength) output.diagnostics.push(sampleLength);
   if (account.channel !== 'x' && output.draft.images.length === 0) output.diagnostics.push({ code: 'image_scenes_missing', message: 'Draft has no image scene suggestions; review images before approving.' });
   usageEntries.push({ step, usage: output.usage });
   mutateState(latest => recordModelUsage(latest, job.id, step, output.usage, { durationMs }));

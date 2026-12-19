@@ -61,6 +61,17 @@ export async function importGeneratedImage(file) {
   await fs.writeFile(dest, bytes, { flag: 'wx', mode: 0o600 });
   return dest;
 }
+export async function importStyleImageBytes(bytes, extension) {
+  if (!Buffer.isBuffer(bytes) || !bytes.length || bytes.length > 15_000_000 || !allowed.has(extension)) throw new Error('스타일 이미지는 PNG·JPEG·WebP, 15MB 이하여야 합니다.');
+  const png = bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'));
+  const jpeg = bytes.subarray(0, 3).equals(Buffer.from('ffd8ff', 'hex'));
+  const webp = bytes.subarray(0, 4).toString() === 'RIFF' && bytes.subarray(8, 12).toString() === 'WEBP';
+  if (!(extension === '.png' && png || ['.jpg', '.jpeg'].includes(extension) && jpeg || extension === '.webp' && webp)) throw new Error('스타일 이미지 형식과 파일 내용이 다릅니다.');
+  const dest = path.join(imageRoot(), `${crypto.randomUUID()}${extension}`);
+  await fs.mkdir(path.dirname(dest), { recursive: true, mode: 0o700 });
+  await fs.writeFile(dest, bytes, { flag: 'wx', mode: 0o600 });
+  return { storedPath: dest, sha256: crypto.createHash('sha256').update(bytes).digest('hex') };
+}
 // The browser re-encodes dropped images through canvas. Keep only PNG image
 // chunks on the server as a second boundary, so EXIF/text metadata cannot be
 // smuggled through a direct request to the local endpoint.

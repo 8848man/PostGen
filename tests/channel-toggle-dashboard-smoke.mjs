@@ -48,10 +48,10 @@ try {
   assert.equal(stateReads, 0, 'channel selection does not reload server state');
   assert.match(await page.locator('#campaigns .campaign-card small').first().textContent(), /^2개 채널 글/);
   await page.getByRole('button', { name: '설정', exact: true }).click();
-  await page.locator('#recommended-setup-open').getByText(/권장 설정 \d\/5/).waitFor();
+  await page.locator('#recommended-setup-open').getByText(/권장 설정 \d\/6/).waitFor();
   await page.locator('#recommended-setup-open').click();
   const setupDialog = page.getByRole('dialog', { name: '권장 설정' });
-  assert.equal(await setupDialog.locator('.setup-item').count(), 5);
+  assert.equal(await setupDialog.locator('.setup-item').count(), 6);
   assert.match(await setupDialog.textContent(), /필수 · 해당 기능을 쓸 때/);
   assert.match(await setupDialog.textContent(), /선택 · 있으면 편리함/);
   assert.match(await setupDialog.textContent(), /Assets Manager.*CLI/);

@@ -4,17 +4,19 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { loadRegistry, resolveAccount, addAccount, addSample, approveSample, setDefaultSample, addAsset, saveRegistry, setPostingUrl } from '../skill/postgen/scripts/account-registry.mjs';
+import { loadRegistry, resolveAccount, addAccount, addSample, approveSample, setDefaultSample, setSampleBasis, addStyleImage, setStyleImageActive, addAsset, saveRegistry, setPostingUrl } from '../skill/postgen/scripts/account-registry.mjs';
 import { postingUrlFor, validatePostingUrl, loginUrlFor, checkLoginStatus, openInPostingBrowser } from './posting-accounts.mjs';
 import { createActivityLog, TRACKED_ROUTES } from './activity.mjs';
 import { discover } from '../skill/postgen/scripts/collect.mjs';
 import { collectSelected } from './sources.mjs';
 import { republishJob, createCampaign, recordModelUsage, setDraftEvaluation, loadState, saveState, acquireDraftLock, releaseDraftLock, setDraft, approveImagePlan, setTextProvider, setImageProvider, setImagePosition, removeImageSuggestion, attachGeneratedImage, recordImageCandidate, recordImageGenerationFailure, recordReplacementCandidate, confirmImageCandidate, discardImageCandidate, acceptImageCheck, approveDraft, reviewDraft, cancelApproval, scheduleJob, rescheduleExpired, refreshDue, startPreparation, reviewPreparation, approveEditorChanges, beginScheduleSubmission, markScheduleUnknown, confirmPlatformSchedule, confirmUnknownSchedule, recordPublication, declineImplicitPublication, recordAutomationError, markManualPublication, unmarkManualPublication, cancelJob, retryPublication, pruneOldSources, restoreRetainedSources, archiveStaleCampaigns, setCampaignArchived } from './core.mjs';
 import { evaluateDraft } from './evaluate.mjs';
-import { loadAssetsStandard, imageRequest, standardTask } from './assets-standard.mjs';
+import { assetsStandardConfig, loadAssetsStandard, standardTask } from './assets-standard.mjs';
 import { normalizeUsage, summarizeUsage, describeUsage } from './usage.mjs';
 import { analyzeSample } from './sample-analysis.mjs';
-import { importAsset, importGeneratedImage, importHandoffPng, previewGeneratedImage, discardGeneratedImage } from './images.mjs';
+import { importAsset, importGeneratedImage, importHandoffPng, importStyleImageBytes, previewGeneratedImage, discardGeneratedImage } from './images.mjs';
+import { cleanPastedSample, localTraits } from './sample-basis.mjs';
+import { styleImageRequest } from './style-image-request.mjs';
 import { runImageAttempts } from './host-image-flow.mjs';
 import { loadConnectors, registerConnector, inspectConnector, approveConnector } from './connectors.mjs';
 import { readConnectedSource, prepareWithMcp, registerScheduledWithMcp, tagsNeedBrowser } from './mcp-client.mjs';
@@ -233,7 +235,7 @@ async function generateOneImage(jobId, imageId) {
   if (remaining <= 0) throw new Error('Image generation attempt limit reached');
   const asset = image.assetId ? loadRegistry().assets?.find(item => item.id === image.assetId && item.accountId === job.accountId) : null;
   if (image.assetId && !asset) throw new Error('Selected asset unavailable');
-  const request = imageRequest(job.draft.standard, { position: `본문 ${image.afterParagraph}번째 문단 뒤`, scene: image.description, kind: image.kind });
+  const request = styleImageRequest(job.draft.standard, loadRegistry(), job, image);
   const startedAt = Date.now();
   let result;
   try { result = await runImageAttempts({ request, referencePaths: [...(request?.referencePaths || []), ...(asset ? [asset.storedPath] : [])], scene: image.description, model: settings.codexImageModel }, { remaining, autoCheck: settings.autoImageCheck }); }
@@ -318,13 +320,26 @@ const server = http.createServer(async (req, res) => {
       const state = statusState(false, warnings);
       const ruleProposals = loadRuleProposals().proposals;
       const feedbackReady = Object.fromEntries(loadRegistry().accounts.map(account => { const item = eligibleFeedback(state, account.id, ruleProposals); return [account.id, { count: item.jobs.length, ready: item.ready }]; }));
-      return json(res, 200, { state, warnings, registry: loadRegistry(), connectors: loadConnectors(), settings: loadSettings(), autoPublishQueue: queueView(), ruleProposals, feedbackReady, codexModels: codexModelOptions(loadSettings().codexImageModel), providers: providerAvailability(), postingAccounts: postingAccounts() });
+      return json(res, 200, { state, warnings, registry: loadRegistry(), standardConfigured: Boolean(assetsStandardConfig().cli && fs.existsSync(assetsStandardConfig().cli)), connectors: loadConnectors(), settings: loadSettings(), autoPublishQueue: queueView(), ruleProposals, feedbackReady, codexModels: codexModelOptions(loadSettings().codexImageModel), providers: providerAvailability(), postingAccounts: postingAccounts() });
     }
     if (req.method === 'GET' && url.pathname === '/api/recommended-setup') return json(res, 200, await recommendedSetup(loadConnectors()));
     if (req.method === 'GET' && url.pathname === '/api/discover') return json(res, 200, discover(url.searchParams.get('workspace') || process.cwd(), { query: url.searchParams.get('query') || '' }));
     if (req.method === 'GET' && url.pathname === '/api/activity') return json(res, 200, { activities: activity.list(), averageImageMs: averageImageMs() });
     if (req.method === 'GET' && url.pathname === '/api/mobile/devices') return json(res, 200, { devices: listMobileDevices() });
     if (req.method !== 'POST' || req.headers.origin !== origin) return json(res, 404, { error: 'Not found' });
+    if (url.pathname === '/api/style-image/upload') {
+      if (req.headers['content-type'] !== 'application/octet-stream') throw new Error('이미지 파일이 필요합니다.');
+      const accountId = url.searchParams.get('accountId'), kind = url.searchParams.get('kind'), rights = url.searchParams.get('rights');
+      const extension = path.extname(url.searchParams.get('name') || '').toLowerCase();
+      const before = loadRegistry();
+      if (!before.accounts.some(item => item.id === accountId) || !['illustration', 'chart'].includes(kind) || !['owned', 'public_style'].includes(rights)) throw new Error('스타일 이미지 입력이 올바르지 않습니다.');
+      if ((before.styleImages || []).filter(item => item.accountId === accountId && item.kind === kind && item.active).length >= 3) throw new Error('종류별 스타일 이미지는 3장까지입니다.');
+      let size = 0; const chunks = [];
+      for await (const chunk of req) { size += chunk.length; if (size > 15_000_000) throw new Error('15MB 이하 이미지만 넣어 주세요.'); chunks.push(chunk); }
+      const stored = await importStyleImageBytes(Buffer.concat(chunks), extension);
+      try { return json(res, 200, { registry: mutateRegistry(current => addStyleImage(current, { accountId, kind, rights, ...stored })) }); }
+      catch (error) { await discardGeneratedImage(stored.storedPath); throw error; }
+    }
     if (url.pathname === '/api/handoff/image/accept') {
       if (req.headers['content-type'] !== 'image/png') throw new Error('PNG 그림만 받습니다.');
       const requestId = url.searchParams.get('requestId');
@@ -421,6 +436,19 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/connector/inspect') return json(res, 200, await inspectConnector(input.id));
     if (url.pathname === '/api/connector/approve') return json(res, 200, { connectors: approveConnector(input.id, input.fingerprint) });
     if (url.pathname === '/api/sample') return json(res, 200, { registry: mutateRegistry(current => addSample(current, input)) });
+    if (url.pathname === '/api/sample/paste') {
+      const cleaned = cleanPastedSample(input.text, input.original === true);
+      const traits = localTraits(cleaned.text);
+      const textSha256 = crypto.createHash('sha256').update(cleaned.text).digest('hex');
+      const registry = mutateRegistry(current => addSample(current, { accountId: input.accountId, sourceType: 'text', sourceRef: cleaned.text, rights: input.owned === false ? 'public_style' : 'owned', origin: 'paste', basis: true, localTraits: traits, textSha256 }));
+      return json(res, 200, { registry, traits, removed: cleaned.removed, truncated: cleaned.truncated });
+    }
+    if (url.pathname === '/api/sample/paste/preview') {
+      const cleaned = cleanPastedSample(input.text, input.original === true);
+      return json(res, 200, { ...cleaned, traits: localTraits(cleaned.text) });
+    }
+    if (url.pathname === '/api/sample/basis') return json(res, 200, { registry: mutateRegistry(current => setSampleBasis(current, input.sampleId, input.basis === true)) });
+    if (url.pathname === '/api/style-image/active') return json(res, 200, { registry: mutateRegistry(current => setStyleImageActive(current, input.imageId, input.active === true)) });
     if (url.pathname === '/api/sample/analyze') return json(res, 200, { analysis: await analyzeSample(input) });
     if (url.pathname === '/api/sample/approve') return json(res, 200, { registry: mutateRegistry(current => approveSample(current, input.sampleId, input.rules)) });
     if (url.pathname === '/api/sample/default') return json(res, 200, { registry: mutateRegistry(current => setDefaultSample(current, input.accountId, input.sampleId)) });
@@ -526,11 +554,15 @@ const server = http.createServer(async (req, res) => {
       const existing = job.imageRequests?.[image.id];
       if (existing?.status === 'open' && existing.draftRevision === job.draft.revision && Date.parse(existing.expiresAt) > Date.now()) return json(res, 200, { request: existing });
       if (existing) { try { removeReferenceFolder(existing.id); } catch (error) { process.stderr.write(`Reference folder cleanup failed: ${error.message}\n`); } }
-      const standard = imageRequest(job.draft.standard, { position: `본문 ${image.afterParagraph}번째 문단 뒤`, scene: image.description, kind: image.kind });
+      const standard = styleImageRequest(job.draft.standard, loadRegistry(), job, image);
+      const asset = image.assetId ? loadRegistry().assets?.find(item => item.id === image.assetId && item.accountId === job.accountId) : null;
+      if (image.assetId && !asset) throw new Error('선택한 고정 외형 자산을 찾지 못했습니다.');
+      const referencePaths = [...(standard?.referencePaths || []), ...(asset ? [asset.storedPath] : [])];
+      if (new Set(referencePaths).size > 5) throw new Error('Image attachments exceed the five-image host limit');
       const id = crypto.randomUUID();
       const request = { id, jobId: job.id, imageId: image.id, provider: 'handoff', port: 'image', stage: 'image', status: 'open', draftRevision: job.draft.revision,
-        prompt: redactSensitiveText(`${standard?.text || `본문 ${image.afterParagraph}번째 문단 뒤에 넣을 ${image.kind || 'illustration'} 그림 한 장을 만드세요. 장면: ${image.description}`}\n\n완성된 그림 파일 한 장을 저장한 뒤 PostGen에 넣어 주세요.`),
-        referencePaths: standard?.referencePaths || [], scope: { references: standard?.referencePaths?.length || 0 },
+        prompt: redactSensitiveText(`${standard?.text || `본문 ${image.afterParagraph}번째 문단 뒤에 넣을 ${image.kind || 'illustration'} 그림 한 장을 만드세요. 장면: ${image.description}`}${asset ? '\n- 고정 외형 자산: 함께 첨부한 원본의 외형을 유지하세요.' : ''}\n\n완성된 그림 파일 한 장을 저장한 뒤 PostGen에 넣어 주세요.`),
+        referencePaths, scope: { references: referencePaths.length },
         createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 14 * 86_400_000).toISOString() };
       const next = structuredClone(current);
       next.jobs.find(item => item.id === job.id).imageRequests = { ...(job.imageRequests || {}), [image.id]: request };
@@ -582,7 +614,7 @@ const server = http.createServer(async (req, res) => {
       const job = loadState().jobs.find(item => item.id === input.jobId);
       const image = job?.draft?.images.find(item => item.id === input.imageId);
       if (!image) throw new Error('Unknown image');
-      return json(res, 200, { request: imageRequest(job.draft.standard, { position: `본문 ${image.afterParagraph}번째 문단 뒤`, scene: image.description, kind: image.kind }) });
+      return json(res, 200, { request: styleImageRequest(job.draft.standard, loadRegistry(), job, image) });
     }
     if (url.pathname === '/api/draft/lock') return json(res, 200, { lock: acquireDraftLock(input.jobId) });
     if (url.pathname === '/api/draft/unlock') return json(res, 200, { released: releaseDraftLock(input.jobId, input.token) });
@@ -594,7 +626,7 @@ const server = http.createServer(async (req, res) => {
       const options = existingJob.status === 'draft' ? { draftLockToken: input.lockToken, expectedDraftRevision: input.expectedDraftRevision } : undefined;
       const account = loadRegistry().accounts.find(item => item.id === existingJob.accountId);
       if (!account) throw new Error('Account no longer exists');
-      return json(res, 200, { state: mutateState(current => setDraft(current, input.jobId, { ...input.draft, standard: existingJob.draft?.standard || null }, input.diagnostics || [], { channel: account.channel }), options) });
+      return json(res, 200, { state: mutateState(current => setDraft(current, input.jobId, { ...input.draft, standard: existingJob.draft?.standard || null, sampleBasis: existingJob.draft?.sampleBasis || null }, input.diagnostics || [], { channel: account.channel }), options) });
     }
     if (url.pathname === '/api/images/approve-plan') {
       if (input.assetId && !loadRegistry().assets?.some(asset => asset.id === input.assetId && asset.accountId === loadState().jobs.find(job => job.id === input.jobId)?.accountId)) throw new Error('Asset belongs to another account');
@@ -657,7 +689,7 @@ const server = http.createServer(async (req, res) => {
       if (remaining <= 0) throw new Error('Image generation attempt limit reached');
       const asset = image.assetId ? loadRegistry().assets?.find(item => item.id === image.assetId && item.accountId === job.accountId) : null;
       if (image.assetId && !asset) throw new Error('Selected asset unavailable');
-      const request = imageRequest(job.draft.standard, { position: `본문 ${image.afterParagraph}번째 문단 뒤`, scene: image.description, kind: image.kind });
+      const request = styleImageRequest(job.draft.standard, loadRegistry(), job, image);
       const referencePaths = [...(request?.referencePaths || []), ...(asset ? [asset.storedPath] : [])];
       if (new Set([...referencePaths, previousPath]).size > 5) throw new Error('Image attachments exceed the five-image host limit');
       let result;

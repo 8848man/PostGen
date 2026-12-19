@@ -13,6 +13,7 @@ import { checkLengthFloor, lengthFloorMessage } from '../skill/postgen/scripts/l
 import { acceptProviderObject } from './provider-result.mjs';
 import { evaluateDraft, evaluationPrompt } from './evaluate.mjs';
 import { setDraftEvaluation } from './core.mjs';
+import { sampleBasis, sampleLengthCheck } from './sample-basis.mjs';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const schemas = Object.fromEntries(['plan', 'draft', 'evaluation'].map(name => [name, JSON.parse(fs.readFileSync(path.join(root, `${name}.schema.json`), 'utf8'))]));
@@ -23,8 +24,8 @@ function sourceInput(job) {
   if (job.sources.some(source => source.expired)) throw new Error('원본 사본의 보관 기간이 끝났습니다.');
   return job.sources.map(source => ({ ...source, text: redactSensitiveText(source.text) }));
 }
-function draftInput(job, account, sample, standard) {
-  return { sources: sourceInput(job), account, sample, audience: job.audience, goal: job.goal, plan: job.plan, standard,
+function draftInput(job, account, sample, standard, basis = null) {
+  return { sources: sourceInput(job), account, sample, audience: job.audience, goal: job.goal, plan: job.plan, standard, sampleBasis: basis,
     projectName: job.projectName || projectNameForSources(job.sources),
     revisionRequest: job.review && job.draft ? { decision: job.review.decision, note: job.review.note, previousTitle: job.draft.title, previousBody: job.draft.body.slice(0, 12_000) } : null };
 }
@@ -42,7 +43,7 @@ export async function prepareHandoffRequest(state, registry, jobId, readStandard
   if (existing?.status === 'open' && existing.stage === stage && Date.parse(existing.expiresAt) > Date.now() && existing.draftRevision === (job.draft?.revision || 0) && existing.planHash === crypto.createHash('sha256').update(JSON.stringify(job.plan)).digest('hex')) return existing;
   const id = crypto.randomUUID();
   const sources = sourceInput(job);
-  let prompt, standard = null, evaluationChecks = null;
+  let prompt, standard = null, basis = null, evaluationChecks = null;
   if (stage === 'shared-plan') prompt = planPrompt(sources);
   else if (stage === 'evaluation') {
     const config = assetsStandardConfig();
@@ -55,18 +56,19 @@ export async function prepareHandoffRequest(state, registry, jobId, readStandard
   else {
     const config = assetsStandardConfig();
     standard = await readStandard({ channel: account.channel, task: standardTask(account.channel, job.plan?.angle || job.audience) }, config);
-    prompt = draftPrompt(draftInput(job, account, resolveAccount(registry, account.channel, account.handle).sample, standard));
+    basis = standard ? null : sampleBasis(registry, account.id);
+    prompt = draftPrompt(draftInput(job, account, resolveAccount(registry, account.channel, account.handle).sample, standard, basis));
   }
   const schema = stage === 'shared-plan' ? { plan: schemas.plan } : stage === 'draft' ? { draft: schemas.draft } : stage === 'evaluation' ? { evaluation: schemas.evaluation } : { plan: schemas.plan, draft: schemas.draft };
   const envelope = `PostGen 요청 ${id.slice(0, 8)}. 아래 지시의 결과를 JSON 코드 블록 하나로 보내 주세요. JSON 구조: ${JSON.stringify(schema)}. 제공된 출처 ID만 인용하세요. 응답 마지막 줄에 요청 ID ${id.slice(0, 8)}를 다시 적으세요.\n\n${prompt}`;
   const safePrompt = redactSensitiveText(envelope);
   if (safePrompt.length > 100_000) throw new Error('넘기기 요청이 너무 깁니다.');
   return { id, jobId, campaignId: job.campaignId, provider: 'handoff', port: 'content', stage, prompt: safePrompt,
-    standard: standardRecord(standard), evaluationChecks, sourceIds: sources.map(source => source.id), draftRevision: job.draft?.revision || 0,
+    standard: standardRecord(standard), sampleBasis: basis?.record || null, sampleRanges: basis?.ranges || null, evaluationChecks, sourceIds: sources.map(source => source.id), draftRevision: job.draft?.revision || 0,
     planHash: crypto.createHash('sha256').update(JSON.stringify(job.plan)).digest('hex'),
     promptHash: crypto.createHash('sha256').update(safePrompt).digest('hex'),
     createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + expiresIn).toISOString(), status: 'open',
-    scope: { sources: sources.map(source => source.id), references: 0 } };
+    scope: { sources: sources.map(source => source.id), references: 0, samples: basis?.excerpts.map(item => ({ id: item.id, characters: item.text.length })) || [] } };
 }
 
 function markdownDraft(text) {
@@ -125,8 +127,11 @@ export async function acceptHandoffResult(state, registry, requestId, text) {
     const input = draftInput(job, account, resolveAccount(registry, account.channel, account.handle).sample, null);
     const output = await generateDraft(input, {}, async () => ({ result: draft, usage }));
     output.draft.standard = request.standard;
+    output.draft.sampleBasis = request.sampleBasis || null;
     const length = checkLengthFloor(output.draft.body, request.standard?.length);
     if (length?.below) output.diagnostics.push({ code: 'length_below_standard', message: lengthFloorMessage(length) });
+    const sampleLength = sampleLengthCheck(output.draft.body, request.sampleRanges ? { ranges: request.sampleRanges } : null);
+    if (sampleLength) output.diagnostics.push(sampleLength);
     if (account.channel !== 'x' && !output.draft.images.length) output.diagnostics.push({ code: 'image_scenes_missing', message: '이미지 장면 제안이 없습니다. 이미지를 확인하세요.' });
     next = setDraft(next, job.id, output.draft, output.diagnostics, { channel: account.channel, origin: 'import' });
   }

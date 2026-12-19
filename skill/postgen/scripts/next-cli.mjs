@@ -75,8 +75,8 @@ async function run(args) {
     }
     // A host-written draft did not go through the standard prompt, so a supplied standard record is dropped: the draft
     // stays "standard unverified" until it is regenerated with `generate` (or the user confirms it at publication).
-    process.stderr.write(draft.standard ? 'Warning: ignored the supplied standard record; host-written drafts stay standard-unverified. Use `generate <jobId>` for a standard-based draft.\n' : 'Note: host-written draft is standard-unverified. Use `generate <jobId>` for a standard-based draft.\n');
-    return job(update(state => setDraft(state, id, { ...draft, standard: null }, [], { channel: account?.channel || null, origin: 'import' })), id);
+    process.stderr.write(draft.standard || draft.sampleBasis ? 'Warning: ignored the supplied standard record or sample basis record; host-written drafts stay unverified. Use `generate <jobId>` for a recorded draft.\n' : 'Note: host-written draft is standard-unverified. Use `generate <jobId>` for a standard-based draft.\n');
+    return job(update(state => setDraft(state, id, { ...draft, standard: null, sampleBasis: null }, [], { channel: account?.channel || null, origin: 'import' })), id);
   }
   if (command === 'generate') {
     const provider = args.includes('--provider') ? args[args.indexOf('--provider') + 1] : undefined;

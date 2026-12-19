@@ -276,7 +276,7 @@ export function setDraft(state, id, draft, diagnostics = [], { channel = null, o
     const images = (draft.images || []).map(image => ({ ...safeImage(image, job.draft?.images.find(previous => previous.id === image.id)), afterParagraph: settleImagePosition(tagged.body, draft.headings || [], image.afterParagraph + tagged.paragraphShift) }));
     const body = redactSensitiveText(tagged.body);
     const previous = job.draft;
-    job.draft = { title: redactSensitiveText(projectTitle(draft.title, job.projectName || projectNameForSources(job.sources))), tags: tags.map(redactSensitiveText), body, claims: (draft.claims || []).map(claim => ({ ...claim, text: redactSensitiveText(claim.text) })), images, headings: (draft.headings || []).map(redactSensitiveText), imagePlanApproved: job.draft?.imagePlanApproved || false, evaluation: draft.evaluation || null, standard: draft.standard || null, lengthCheck: checkLengthFloor(body, draft.standard?.length), revision: (job.draft?.revision || 0) + 1 };
+    job.draft = { title: redactSensitiveText(projectTitle(draft.title, job.projectName || projectNameForSources(job.sources))), tags: tags.map(redactSensitiveText), body, claims: (draft.claims || []).map(claim => ({ ...claim, text: redactSensitiveText(claim.text) })), images, headings: (draft.headings || []).map(redactSensitiveText), imagePlanApproved: job.draft?.imagePlanApproved || false, evaluation: draft.evaluation || null, standard: draft.standard || null, sampleBasis: draft.standard ? null : draft.sampleBasis || null, lengthCheck: checkLengthFloor(body, draft.standard?.length), revision: (job.draft?.revision || 0) + 1 };
     job.draftHistory = [...(job.draftHistory || []), draftSummary(job, previous, origin)].slice(-50);
     job.diagnostics = diagnostics.map(item => ({ ...item, message: redactSensitiveText(item.message) }));
     job.approval = null;
@@ -289,7 +289,7 @@ export function approveDraft(state, id, { conflictAcknowledged = false, standard
   return change(state, id, ['draft'], job => {
     if (!job.draft) throw new Error('Missing draft');
     assertSafePublication(job);
-    if (!hasDraftStandard(job.draft) && !standardUnverifiedAcknowledged) throw new Error('표준 미검증 초안입니다. 확인 후 다시 승인하세요.');
+    if (!hasDraftStandard(job.draft) && !job.draft.sampleBasis && !standardUnverifiedAcknowledged) throw new Error('표준 미검증 초안입니다. 확인 후 다시 승인하세요.');
     const socialProblems = isSocialChannel(channel) ? socialDraftProblems(channel, job.draft) : [];
     if (socialProblems.length) throw new Error(socialProblems.join('; '));
     const imageIds = new Set();
@@ -468,7 +468,7 @@ export function acceptImageCheck(state, id, imageId) {
 export function scheduleJob(state, id, at, now = new Date(), { channel = null } = {}) {
   return change(state, id, ['approved'], job => {
     assertSafePublication(job);
-    if (!hasDraftStandard(job.draft) && !job.approval?.standardUnverifiedAcknowledged) throw new Error('Draft standard record is missing; regenerate before scheduling');
+    if (!hasDraftStandard(job.draft) && !job.draft.sampleBasis && !job.approval?.standardUnverifiedAcknowledged) throw new Error('Draft standard record is missing; regenerate before scheduling');
     const social = isSocialChannel(channel);
     if (!social && (!iso(at) || Date.parse(at) <= now.getTime() + 10 * 60_000)) throw new Error('Schedule must be at least ten minutes in the future');
     if (!social && Date.parse(at) % (10 * 60_000) !== 0) throw new Error('Schedule must use ten-minute increments');
