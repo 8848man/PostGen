@@ -520,22 +520,32 @@ function monthSteps(currentYear, currentMonth, target) {
 // ISSUE-161: the live panel kept reading "태그 편집" as a tag after #55 because the
 // label is not inside a <button>, so the label itself is excluded, whatever element holds it.
 export const NAVER_TAG_CONTROL_LABELS = Object.freeze(['태그 편집']);
-async function naverTagItems(frame) {
-  // Read individual text nodes in the tag controls. A substring in another tag is not a confirmed tag.
+export async function naverTagItems(frame) {
+  // Read each DOM text node once: nested tag containers can contain the same node,
+  // while two separate chips with the same text must remain two list entries.
   return frame.locator('[class*="tag"]').evaluateAll((elements, controlLabels) => {
-    const values = new Set();
+    const values = [];
+    const seenNodes = new Set();
     for (const element of elements) {
       const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
       while (walker.nextNode()) {
+        if (seenNodes.has(walker.currentNode)) continue;
+        seenNodes.add(walker.currentNode);
         // The tag panel also contains controls such as "태그 편집". Their labels
         // and screen-reader-only (.blind) text are not registered tags, even when an ancestor has a tag class.
         if (walker.currentNode.parentElement?.closest('button, [role="button"], label, .blind')) continue;
         const value = walker.currentNode.nodeValue.trim().replace(/^#/, '');
-        if (value && !controlLabels.includes(value)) values.add(value);
+        if (value && !controlLabels.includes(value)) values.push(value);
       }
     }
-    return [...values];
+    return values;
   }, NAVER_TAG_CONTROL_LABELS);
+}
+
+async function recordNaverTagSnapshot(frame, point) {
+  const tags = await naverTagItems(frame);
+  console.info('Naver publish panel tags', JSON.stringify({ point, tags }));
+  return tags;
 }
 
 export function assertNaverBodyHasNoHashtags(body, tags = []) {
@@ -547,8 +557,7 @@ export function assertNaverBodyHasNoHashtags(body, tags = []) {
 
 export async function verifyNaverTags(frame, tags) {
   const registered = await naverTagItems(frame);
-  const expected = new Set(tags);
-  if (registered.length !== expected.size || registered.some(tag => !expected.has(tag))) {
+  if (registered.length !== tags.length || registered.some((tag, index) => tag !== tags[index])) {
     throw new Error(`Naver tags differ from approved draft (approved: ${tags.join(', ') || 'none'}; registered: ${registered.join(', ') || 'none'})`);
   }
   return registered;
@@ -641,6 +650,7 @@ export async function configurePlatformReservation(page, channel, at, tags = [])
     await frame.getByRole('button', { name: '발행', exact: true }).first().click();
     await frame.locator('#open_public').check();
     await enterNaverTags(frame, page, tags);
+    await recordNaverTagSnapshot(frame, 'after-tag-input');
     // The radio input sits under its styled label, which intercepts pointer events.
     await frame.locator('label[for="radio_time2"]').click();
     if (!(await frame.locator('#radio_time2').isChecked())) throw new Error('Naver reservation mode was not selected');
@@ -815,7 +825,11 @@ export async function submitPlatformReservation(sessionId, job, beforeSubmit = a
       listedBefore = naverReservationListCount(await readNaverReservationList(session.context, job.accountHandle), job.draft.title, job.schedule.at);
     });
     // Reading the list opens and closes another tab; stage() brings the editor back before the tag check and final click.
-    await stage('태그 최종 확인', session.page, () => verifyNaverTags(session.page.frameLocator('iframe#mainFrame'), job.draft.tags || []));
+    await stage('태그 최종 확인', session.page, async () => {
+      const frame = session.page.frameLocator('iframe#mainFrame');
+      await recordNaverTagSnapshot(frame, 'before-final-click');
+      return verifyNaverTags(frame, job.draft.tags || []);
+    });
     await stage('최종 예약 등록', session.page, async () => {
       if (await finalButton.count() !== 1 || !(await finalButton.isVisible()) || !(await finalButton.isEnabled())) throw new Error('Naver final reservation button changed before submission');
       await beforeSubmit();

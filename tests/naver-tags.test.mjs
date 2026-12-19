@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { assertNaverBodyHasNoHashtags } from '../next/browser-adapter.mjs';
+import { chromium } from 'playwright-core';
+import { assertNaverBodyHasNoHashtags, verifyNaverTags } from '../next/browser-adapter.mjs';
 import { draftPrompt } from '../next/generate.mjs';
 
 test('Naver body rejects text that the editor can interpret as a tag', () => {
@@ -18,4 +19,17 @@ test('draft prompt keeps hashtag-like references out of the body', () => {
   const prompt = draftPrompt({ sources: [], account: { channel: 'naver', handle: 'test' }, sample: null });
   assert.match(prompt, /Do not write hashtag-like # words or # numbers in the body/);
   assert.match(prompt, /PR 15번/);
+});
+
+test('Naver tag chips retain screen order and duplicate entries', async () => {
+  const browser = await chromium.launch({ channel: 'msedge', headless: true });
+  try {
+    const page = await browser.newPage();
+    await page.setContent('<div class="tag-panel"><span class="tag-chip">#첫태그</span><span class="tag-chip">#둘째태그</span><span class="tag-chip">#첫태그</span></div>');
+    await assert.rejects(verifyNaverTags(page, ['첫태그', '둘째태그']), /registered: 첫태그, 둘째태그, 첫태그/);
+    assert.deepEqual(await verifyNaverTags(page, ['첫태그', '둘째태그', '첫태그']), ['첫태그', '둘째태그', '첫태그']);
+    await assert.rejects(verifyNaverTags(page, ['둘째태그', '첫태그', '첫태그']), /Naver tags differ/);
+  } finally {
+    await browser.close();
+  }
 });
