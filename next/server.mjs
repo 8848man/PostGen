@@ -34,6 +34,8 @@ import { redactSensitiveText } from './redact.mjs';
 import { resolveCodexBinary } from '../skill/postgen/scripts/codex-client.mjs';
 import { enqueueSource, removeQueuedSource, queueView, dueDryRunAccounts, claimDryRunSlot, finishDryRunSlot, nextSlotAt, liveAutoPublishEnabled, dueHeldJobs, holdAutoJob, recordAutoFailure } from './auto-publish.mjs';
 import { recordFeedback, eligibleFeedback, loadRuleProposals, saveRuleProposals, proposeRules, approveRuleProposal } from './rule-proposals.mjs';
+import { createMobileDevice, listMobileDevices, revokeMobileDevice, sendN8nNotice } from './mobile-access.mjs';
+import { startMobileServer } from './mobile-server.mjs';
 
 const webRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), 'web');
 const token = crypto.randomBytes(24).toString('base64url');
@@ -43,6 +45,11 @@ let origin = '';
 let dryRunBusy = false;
 let heldRunBusy = false;
 const proposalBusy = new Set();
+const mobileNotified = new Set();
+let mobileServer = null;
+function notifyMobile(event, job, reason, action) {
+  sendN8nNotice({ event, account: job.accountHandle, slot: job.autoPublish?.slotAt, reason, action }).catch(error => process.stderr.write(`n8n notice failed: ${error.message}\n`));
+}
 
 function notifyDryRun(body) {
   if (process.platform !== 'win32') return;
@@ -116,6 +123,7 @@ function recordLiveFailure(job, reason) {
   const failures = (account.consecutiveFailures || 0) + 1;
   updateSettings({ autoPublish: { accounts: { [job.accountId]: { ...account, consecutiveFailures: failures, ...(failures >= 2 ? { enabled: false, disabledReason: String(reason).slice(0, 300) } : {}) } } } });
   notifyDryRun(`${job.accountHandle}: 자동 예약 실패. 검토 화면에서 확인하세요.`);
+  notifyMobile('failure', job, '자동 예약 실패', 'PC 검토 화면 확인');
 }
 
 async function runHeldJobs(now = new Date()) {
@@ -315,6 +323,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && url.pathname === '/api/recommended-setup') return json(res, 200, await recommendedSetup(loadConnectors()));
     if (req.method === 'GET' && url.pathname === '/api/discover') return json(res, 200, discover(url.searchParams.get('workspace') || process.cwd(), { query: url.searchParams.get('query') || '' }));
     if (req.method === 'GET' && url.pathname === '/api/activity') return json(res, 200, { activities: activity.list(), averageImageMs: averageImageMs() });
+    if (req.method === 'GET' && url.pathname === '/api/mobile/devices') return json(res, 200, { devices: listMobileDevices() });
     if (req.method !== 'POST' || req.headers.origin !== origin) return json(res, 404, { error: 'Not found' });
     if (url.pathname === '/api/handoff/image/accept') {
       if (req.headers['content-type'] !== 'image/png') throw new Error('PNG 그림만 받습니다.');
@@ -379,6 +388,8 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, { entry: enqueueSource({ source, audience: input.audience, projectName: input.projectName }), queue: queueView() });
     }
     if (url.pathname === '/api/auto-publish/queue/remove') { removeQueuedSource(input.id); return json(res, 200, { queue: queueView() }); }
+    if (url.pathname === '/api/mobile/device/create') return json(res, 200, createMobileDevice(input.name));
+    if (url.pathname === '/api/mobile/device/revoke') return json(res, 200, { device: revokeMobileDevice(input.id) });
     if (url.pathname === '/api/auto-publish/hold') return json(res, 200, { state: mutateState(current => holdAutoJob(current, input.jobId, input.note || '')) });
     if (url.pathname === '/api/auto-publish/stop-account') {
       const settings = loadSettings(), account = settings.autoPublish.accounts[input.accountId];
@@ -801,12 +812,30 @@ const server = http.createServer(async (req, res) => {
 });
 
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => {
+  mobileServer?.close();
   stopManagedPostingChrome().finally(() => server.close());
 });
 
 server.listen(0, '127.0.0.1', () => {
   origin = `http://127.0.0.1:${server.address().port}`;
   process.stdout.write(`${origin}/#token=${token}\n`);
+  if (process.env.POSTGEN_TAILNET_IP) {
+    mobileServer = startMobileServer({
+      list: () => statusState().jobs.filter(job => job.autoPublish?.source === 'auto-publish' && !job.autoPublish.dryRun && ['approved', 'draft', 'registered', 'verification_due', 'published'].includes(job.status)).map(job => ({
+        id: job.id, accountId: job.accountId, account: job.accountHandle, status: job.status, title: job.draft?.title, body: job.draft?.body,
+        slotAt: job.autoPublish.slotAt, holdUntil: job.autoPublish.holdUntil,
+        canHold: job.status === 'approved' && Date.parse(job.autoPublish.holdUntil) > Date.now(),
+        canCancel: job.status === 'approved' && Date.parse(job.autoPublish.holdUntil) > Date.now(),
+        canStop: loadSettings().autoPublish.accounts?.[job.accountId]?.enabled === true,
+        canFeedback: job.status === 'published'
+      })),
+      hold: input => { mutateState(current => holdAutoJob(current, input.jobId)); return { ok: true }; },
+      cancel: input => { mutateState(current => { const job = current.jobs.find(item => item.id === input.jobId); if (job?.autoPublish?.source !== 'auto-publish' || job.status !== 'approved' || Date.parse(job.autoPublish.holdUntil) <= Date.now()) throw new Error('Automatic publication hold window has closed'); return cancelJob(current, input.jobId); }); return { ok: true }; },
+      stop: input => { const settings = loadSettings(), account = settings.autoPublish.accounts?.[input.accountId]; if (!account) throw new Error('Automatic publication account not found'); updateSettings({ autoPublish: { accounts: { [input.accountId]: { ...account, enabled: false } } } }); return { ok: true }; },
+      feedback: input => { mutateState(current => { const job = current.jobs.find(item => item.id === input.jobId); if (job?.autoPublish?.source !== 'auto-publish') throw new Error('Not an automatic publication job'); return recordFeedback(current, input.jobId, input.rating, input.note || ''); }); return { ok: true }; }
+    });
+    process.stdout.write(`Mobile review: http://${process.env.POSTGEN_TAILNET_IP}:${process.env.POSTGEN_MOBILE_PORT || 8787}/mobile\n`);
+  }
   statusState(true);
   runDryRunSlot().catch(error => process.stderr.write(`Automatic dry run failed: ${error.message}\n`));
   runHeldJobs().catch(error => process.stderr.write(`Automatic reservation failed: ${error.message}\n`));
@@ -818,6 +847,7 @@ server.listen(0, '127.0.0.1', () => {
       for (const job of statusState().jobs.filter(item => item.status === 'published' && item.autoPublish?.source === 'auto-publish' && !item.autoPublish.dryRun && !item.feedback && !item.publication?.feedbackRequestedAt)) {
         mutateState(current => { const next = structuredClone(current), published = next.jobs.find(item => item.id === job.id); if (published?.status === 'published' && !published.feedback && !published.publication.feedbackRequestedAt) published.publication.feedbackRequestedAt = new Date().toISOString(); return next; });
         notifyDryRun(`${job.accountHandle}: 공개 시각이 지났습니다. 검토 화면에서 글을 확인하고 평가해 주세요.`);
+        notifyMobile('feedback-request', job, '공개 시각 경과', '휴대폰에서 평가');
       }
       if (!loadSettings().backgroundNotifications && process.env.POSTGEN_BACKGROUND_NOTIFICATIONS !== '1') return;
       for (const job of statusState().jobs.filter(item => ['awaiting_registration','unknown','verification_due'].includes(item.status))) {
@@ -828,5 +858,14 @@ server.listen(0, '127.0.0.1', () => {
         notification.unref();
       }
     } catch { /* The UI will show due work on the next refresh. */ }
+  }, 60_000).unref();
+  setInterval(() => {
+    try {
+      for (const job of statusState().jobs.filter(item => item.status === 'approved' && item.autoPublish?.source === 'auto-publish' && !item.autoPublish.dryRun && Date.parse(item.autoPublish.holdUntil) - Date.now() > 0 && Date.parse(item.autoPublish.holdUntil) - Date.now() <= 60 * 60_000)) {
+        if (mobileNotified.has(job.id)) continue;
+        mobileNotified.add(job.id);
+        notifyMobile('hold-deadline', job, '보류 마감 1시간 전', '휴대폰에서 확인');
+      }
+    } catch (error) { process.stderr.write(`Mobile notice scan failed: ${error.message}\n`); }
   }, 60_000).unref();
 });

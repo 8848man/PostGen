@@ -1266,6 +1266,24 @@ document.querySelector('#recommended-setup-open').onclick = async () => {
 };
 document.querySelector('#recommended-setup-close').onclick = () => document.querySelector('#recommended-setup').close();
 refreshRecommendedSetup().catch(() => { document.querySelector('#recommended-setup-open').textContent = '권장 설정 확인'; });
+const mobileSection = document.createElement('section');
+mobileSection.innerHTML = '<h2>휴대폰 접근 기기</h2><p>기기별 토큰은 만들 때 한 번만 보입니다. 휴대폰의 사설망 주소에서 입력하세요.</p><div id="mobile-device-list"></div><button type="button" id="mobile-device-add">기기 토큰 만들기</button>';
+document.querySelector('.management-content').append(mobileSection);
+async function refreshMobileDevices() {
+  const { devices } = await api('/api/mobile/devices');
+  const list = document.querySelector('#mobile-device-list'); list.replaceChildren();
+  for (const device of devices) {
+    const row = document.createElement('p'); row.append(document.createTextNode(`${device.name} · ${device.revokedAt ? '폐기됨' : '사용 중'} `));
+    if (!device.revokedAt) row.append(button('토큰 폐기', async () => { if (!confirm(`${device.name} 토큰을 폐기할까요?`)) return; await api('/api/mobile/device/revoke', { id: device.id }); await refreshMobileDevices(); }));
+    list.append(row);
+  }
+}
+document.querySelector('#mobile-device-add').onclick = async () => {
+  const name = prompt('기기 이름'); if (!name) return;
+  try { const { token: mobileToken } = await api('/api/mobile/device/create', { name }); await navigator.clipboard.writeText(mobileToken); say('새 기기 토큰을 클립보드에 복사했습니다. 휴대폰에서 입력하세요.', 60_000); await refreshMobileDevices(); }
+  catch (error) { say(error.message, 0); }
+};
+refreshMobileDevices().catch(error => say(error.message, 0));
 refreshActivity();
 document.querySelector('#login-recheck').onclick = () => checkPostingLogins();
 // After logging in from a badge the user comes back to this tab; re-check then, at most every 15 seconds.
