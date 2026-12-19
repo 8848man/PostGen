@@ -278,7 +278,8 @@ export function setDraft(state, id, draft, diagnostics = [], { channel = null, o
     const previous = job.draft;
     job.draft = { title: redactSensitiveText(projectTitle(draft.title, job.projectName || projectNameForSources(job.sources))), tags: tags.map(redactSensitiveText), body, claims: (draft.claims || []).map(claim => ({ ...claim, text: redactSensitiveText(claim.text) })), images, headings: (draft.headings || []).map(redactSensitiveText), imagePlanApproved: job.draft?.imagePlanApproved || false, evaluation: draft.evaluation || null, standard: draft.standard || null, sampleBasis: draft.standard ? null : draft.sampleBasis || null, lengthCheck: checkLengthFloor(body, draft.standard?.length), revision: (job.draft?.revision || 0) + 1 };
     job.draftHistory = [...(job.draftHistory || []), draftSummary(job, previous, origin)].slice(-50);
-    job.diagnostics = diagnostics.map(item => ({ ...item, message: redactSensitiveText(item.message) }));
+    const warnings = draft.standard || diagnostics.some(item => item.code === 'standard_missing') ? diagnostics : [...diagnostics, { code: 'standard_missing', message: 'Assets Manager 표준 없이 작성된 초안입니다. 이미지 생성과 승인 전에 적용 지침을 확인하세요.' }];
+    job.diagnostics = warnings.map(item => ({ ...item, message: redactSensitiveText(item.message) }));
     job.approval = null;
     job.review = null;
     job.status = 'draft';

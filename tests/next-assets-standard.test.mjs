@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { assetsStandardConfig, loadAssetsStandard, parseStandard, imageRequest, standardChecks, standardRecord, standardTask } from '../next/assets-standard.mjs';
 import { draftPrompt, generateDraft, IMAGE_SCENE_RULE } from '../next/generate.mjs';
 import { evaluateDraft } from '../next/evaluate.mjs';
@@ -33,8 +36,16 @@ const text = `<!-- Assets Manager 표준: 네이버 블로그 포스팅 (naver-b
 const raw = JSON.stringify({ found: true, set: 'naver-blog-post', title: '네이버 블로그 포스팅', text, files: ['C:/lib/.assets/drops/naver-blog-post/codex/prompt.md', 'C:/lib/image/naver-graph-style.png', 'C:/lib/image/naver-illustration-style.png'] });
 
 test('standard is off unless the library command line is configured', async () => {
-  assert.equal(assetsStandardConfig({}).cli, null);
-  assert.equal(await loadAssetsStandard({ channel: 'naver', task: 't' }, assetsStandardConfig({})), null);
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'postgen-assets-config-'));
+  try {
+    assert.equal(assetsStandardConfig({}, path.join(root, 'postgen')).cli, null);
+    assert.equal(await loadAssetsStandard({ channel: 'naver', task: 't' }, assetsStandardConfig({}, path.join(root, 'postgen'))), null);
+    const adjacent = path.join(root, 'assets_manager', 'app', 'core', 'cli.py');
+    fs.mkdirSync(path.dirname(adjacent), { recursive: true });
+    fs.writeFileSync(adjacent, '');
+    assert.equal(assetsStandardConfig({}, path.join(root, 'postgen')).cli, adjacent);
+    assert.equal(assetsStandardConfig({ POSTGEN_ASSETS_CLI: 'x/cli.py' }, path.join(root, 'postgen')).cli, path.resolve('x/cli.py'));
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
   assert.equal(assetsStandardConfig({ POSTGEN_ASSETS_CLI: 'x/cli.py' }).sets.naver, 'naver-blog-post');
 });
 

@@ -3,7 +3,9 @@
 // deterministic output for the same library state. Configure with POSTGEN_ASSETS_CLI (path to app/core/cli.py).
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseLengthRule } from '../skill/postgen/scripts/length-rule.mjs';
 
 // Tistory has its own set since 2026-11-25 (polite informational tone; N-026). Environment variables override either.
@@ -17,13 +19,22 @@ export function standardTask(channel, topic) {
   return `${CHANNEL_LABELS[channel] || channel} 블로그 포스트: ${topic}`;
 }
 
-export function assetsStandardConfig(env = process.env) {
-  const cli = env.POSTGEN_ASSETS_CLI ? path.resolve(env.POSTGEN_ASSETS_CLI) : null;
+export function assetsStandardConfig(env = process.env, repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')) {
+  const adjacent = path.resolve(repositoryRoot, '..', 'assets_manager', 'app', 'core', 'cli.py');
+  const cli = env.POSTGEN_ASSETS_CLI ? path.resolve(env.POSTGEN_ASSETS_CLI) : fs.existsSync(adjacent) ? adjacent : null;
   return {
     cli,
     python: env.POSTGEN_ASSETS_PYTHON || (process.platform === 'win32' ? 'python' : 'python3'),
     sets: { ...DEFAULT_SETS, ...(env.POSTGEN_ASSETS_SET_NAVER ? { naver: env.POSTGEN_ASSETS_SET_NAVER } : {}), ...(env.POSTGEN_ASSETS_SET_TISTORY ? { tistory: env.POSTGEN_ASSETS_SET_TISTORY } : {}) }
   };
+}
+
+export function requireRevisionStandard(job, standard) {
+  if (job.draft?.standard?.sha256 && !standard) throw new Error('Assets Manager standard is unavailable; the existing standard-based draft was not replaced');
+}
+
+export function standardMissingDiagnostic(standard) {
+  return standard ? null : { code: 'standard_missing', message: 'Assets Manager 표준 없이 작성된 초안입니다. 이미지 생성과 승인 전에 적용 지침을 확인하세요.' };
 }
 
 function run(python, args, timeoutMs) {

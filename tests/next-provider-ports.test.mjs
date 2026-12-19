@@ -27,6 +27,7 @@ test('one article can reach an acknowledged reservation through handoff without 
   const job = accepted.state.jobs[0];
   assert.equal(job.status, 'draft');
   assert.equal(job.draft.standard, null);
+  assert(job.diagnostics.some(item => item.code === 'standard_missing'));
   assert.equal(job.modelUsage[0].usage.known, false);
   assert.equal(job.modelUsage[0].usage.reason, 'handoff');
   assert.equal(job.draft.unexpected, undefined);
@@ -34,6 +35,18 @@ test('one article can reach an acknowledged reservation through handoff without 
   const approved = approveDraft(accepted.state, jobId, { channel: 'x', standardUnverifiedAcknowledged: true });
   const scheduled = scheduleJob(approved, jobId, null, new Date(), { channel: 'x' });
   assert.equal(scheduled.jobs[0].status, 'awaiting_registration');
+});
+
+test('handoff keeps an existing standard-based draft when a new request lacks the standard', async () => {
+  const { registry, state } = fixture();
+  const jobId = state.jobs[0].id;
+  const standard = { set: 'x-post', sha256: 'a'.repeat(64) };
+  const written = setDraft(state, jobId, { ...draft, standard });
+  await assert.rejects(prepareHandoffRequest(written, registry, jobId, async () => null), /standard is unavailable/);
+  const request = await prepareHandoffRequest(state, registry, jobId, async () => null);
+  written.jobs[0].providerRequest = { ...request, draftRevision: written.jobs[0].draft.revision };
+  await assert.rejects(acceptHandoffResult(written, registry, request.id, fenced({ plan, draft })), /standard is unavailable/);
+  assert.equal(written.jobs[0].draft.standard.sha256, standard.sha256);
 });
 
 test('multi-account handoff shares one plan and keeps independent drafts', async () => {
