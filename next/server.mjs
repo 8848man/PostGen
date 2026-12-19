@@ -558,8 +558,9 @@ const server = http.createServer(async (req, res) => {
       const sample = resolveAccount(registry, account.channel, account.handle).sample;
       if (input.provider && input.provider !== textProvider(job)) throw new Error('글 제공자가 바뀌었습니다. 새로고침하세요.');
       const modelOptions = { provider: textProvider(job), model: input.model };
-      let evaluated; try { evaluated = await evaluateDraft({ draft: job.draft, sample, audience: job.audience, goal: job.goal, sources: job.sources, standardChecks: standard.checks, standardText: standard.text, lengthRule: standard.length }, modelOptions); } catch (error) { mutateState(latest => recordModelUsage(latest, job.id, 'evaluation', error.usage)); throw error; }
-      mutateState(latest => recordModelUsage(latest, job.id, 'evaluation', evaluated.usage));
+      const started = performance.now();
+      let evaluated; try { evaluated = await evaluateDraft({ draft: job.draft, sample, audience: job.audience, goal: job.goal, sources: job.sources, standardChecks: standard.checks, standardText: standard.text, lengthRule: standard.length }, modelOptions); } catch (error) { mutateState(latest => recordModelUsage(latest, job.id, 'evaluation', error.usage, { durationMs: performance.now() - started })); throw error; }
+      mutateState(latest => recordModelUsage(latest, job.id, 'evaluation', evaluated.usage, { durationMs: performance.now() - started }));
       const state = mutateState(latest => setDraftEvaluation(latest, job.id, evaluated.evaluation, { lengthRule: standard.length }));
       const usage = summarizeUsage([{ step: 'evaluation', usage: evaluated.usage }]);
       return json(res, 200, { state, usage: { ...usage, text: describeUsage(usage) } });
