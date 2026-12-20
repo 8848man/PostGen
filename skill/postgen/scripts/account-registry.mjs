@@ -23,7 +23,7 @@ export function validateRegistry(registry) {
   if (!registry || registry.schemaVersion !== 'account-registry/v1' || !Number.isInteger(registry.revision) || registry.revision < 0 || !Array.isArray(registry.accounts) || !Array.isArray(registry.samples) || (registry.assets !== undefined && !Array.isArray(registry.assets)) || (registry.styleImages !== undefined && !Array.isArray(registry.styleImages))) throw new Error('Invalid account registry');
   const accountIds = new Set();
   for (const account of registry.accounts) {
-    if (account.schemaVersion !== 'account-profile/v1' || !validId(account.id) || accountIds.has(account.id) || !Number.isInteger(account.revision) || account.revision < 0 || !nonempty(account.createdAt, 40) || !nonempty(account.updatedAt, 40) || !nonempty(account.channel, 100) || !nonempty(account.handle, 200) || !nonempty(account.defaultGoal) || !(account.defaultSampleId === null || validId(account.defaultSampleId)) || !(account.postingUrl === undefined || account.postingUrl === null || (nonempty(account.postingUrl, 2048) && account.postingUrl.startsWith('https://')))) throw new Error('Invalid account');
+    if (account.schemaVersion !== 'account-profile/v1' || !validId(account.id) || accountIds.has(account.id) || !Number.isInteger(account.revision) || account.revision < 0 || !nonempty(account.createdAt, 40) || !nonempty(account.updatedAt, 40) || !nonempty(account.channel, 100) || !nonempty(account.handle, 200) || !nonempty(account.defaultGoal) || !(account.defaultSampleId === null || validId(account.defaultSampleId)) || !(account.postingUrl === undefined || account.postingUrl === null || (nonempty(account.postingUrl, 2048) && account.postingUrl.startsWith('https://'))) || !(account.xUserId === undefined || account.channel === 'x' && typeof account.xUserId === 'string' && /^\d+$/.test(account.xUserId))) throw new Error('Invalid account');
     accountIds.add(account.id);
   }
   const assetIds = new Set();
@@ -98,6 +98,18 @@ export function setPostingUrl(current, accountId, postingUrl) {
     account.postingUrl = postingUrl || null;
     account.revision += 1;
     account.updatedAt = new Date().toISOString();
+  });
+}
+
+export function bindXUserId(current, accountId, userId) {
+  const account = current.accounts.find(item => item.id === accountId && item.channel === 'x');
+  if (!account || typeof userId !== 'string' || !/^\d+$/.test(userId) || account.xUserId && account.xUserId !== userId) throw new Error('Invalid X user ID binding');
+  if (account.xUserId === userId) return current;
+  return advance(current, next => {
+    const target = next.accounts.find(item => item.id === accountId);
+    target.xUserId = userId;
+    target.revision += 1;
+    target.updatedAt = new Date().toISOString();
   });
 }
 

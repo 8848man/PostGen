@@ -5,17 +5,45 @@
 import fs from 'node:fs';
 import { socialPostText } from '../skill/postgen/scripts/channel-rules.mjs';
 import { validatedImageUploadPath } from './images.mjs';
+import { bindXUserId, loadRegistry, saveRegistry, validSocialHandle } from '../skill/postgen/scripts/account-registry.mjs';
 
 const TIMEOUT = 15_000;
 
 class ComposerError extends Error {}
 const fail = message => { throw new ComposerError(message); };
 
-export function xAccountMismatchMessage(visible, expected) {
-  const actual = String(visible || '').match(/@([A-Za-z0-9_]{1,15})(?![A-Za-z0-9_])/)?.[1];
-  return actual && actual.toLowerCase() === expected.toLowerCase()
-    ? null
-    : `X is signed in to a different account than @${expected}; account shown on screen: ${actual ? `@${actual}` : String(visible).trim() || '(unreadable)'}`;
+export function xUserIdFromTwid(value) {
+  const match = /^u%3D(\d+)$/i.exec(String(value || '')) || /^u=(\d+)$/.exec(String(value || ''));
+  return match?.[1] || null;
+}
+
+export function xProfileHandle(href) {
+  const match = /^\/([A-Za-z0-9_]{1,15})\/?$/.exec(String(href || ''));
+  return match?.[1] || null;
+}
+
+async function verifyXAccount(page, job, visible) {
+  if (!validSocialHandle('x', job.accountHandle)) fail(`Invalid registered X username: ${job.accountHandle}`);
+  // Playwright returns cookies for this origin; inspect only twid and discard the collection after extracting its ID.
+  const cookies = await page.context().cookies('https://x.com').catch(() => []);
+  const userId = xUserIdFromTwid(cookies.find(cookie => cookie.name === 'twid')?.value);
+  const profile = page.locator('[data-testid="AppTabBar_Profile_Link"]');
+  const href = (await profile.count()) ? await profile.first().getAttribute('href').catch(() => null) : null;
+  const profileHandle = xProfileHandle(href);
+  const profileMatches = profileHandle?.toLowerCase() === job.accountHandle.toLowerCase();
+  const shown = String(visible || '').trim() || '(unreadable)';
+  const details = `twid user ID: ${userId || '(unreadable)'}; profile link: ${href || '(unreadable)'}; account switcher: ${shown}`;
+  const registry = loadRegistry();
+  const account = registry.accounts.find(item => item.id === job.accountId && item.channel === 'x');
+  if (!account || account.handle.toLowerCase() !== job.accountHandle.toLowerCase()) fail(`Registered X account is unavailable; ${details}`);
+  if (account.xUserId) {
+    if (userId && userId !== account.xUserId) fail(`X account user ID mismatch; expected ${account.xUserId}; ${details}`);
+    if (userId) return;
+    if (profileMatches) return;
+    fail(`X account could not be verified; ${details}`);
+  }
+  if (!profileMatches) fail(`X account could not be verified against @${job.accountHandle}; ${details}`);
+  if (userId) saveRegistry(bindXUserId(registry, account.id, userId), registry.revision);
 }
 
 // The first of several candidate selectors that is visible on the page.
@@ -74,16 +102,14 @@ const composers = {
     const editor = await firstVisible(page, ['[data-testid="tweetTextarea_0"]', 'div[role="textbox"][data-testid^="tweetTextarea"]'], 'X post box');
     const switcher = page.locator('[data-testid="SideNav_AccountSwitcher_Button"]');
     const visible = (await switcher.count()) ? (await switcher.first().innerText().catch(() => '')) : '';
-    const mismatch = visible ? xAccountMismatchMessage(visible, job.accountHandle) : null;
-    const accountVerified = visible ? mismatch === null : null;
-    if (mismatch) fail(mismatch);
+    await verifyXAccount(page, job, visible);
     if (paths.length) {
       await page.locator('input[data-testid="fileInput"]').first().setInputFiles(await Promise.all(paths.map(validatedImageUploadPath)));
       await waitForCount(page.locator('[data-testid="attachments"] img, [data-testid="attachments"] [data-testid="tweetPhoto"]'), paths.length, 'X images');
     }
     await typeText(page, editor, text);
     await readBack(editor, text, 'X post');
-    return { accountVerified: accountVerified === true };
+    return { accountVerified: true };
   },
   async linkedin(page, job, text, paths) {
     const start = await firstVisible(page, ['button.share-box-feed-entry__trigger', 'button:has-text("Start a post")', 'button:has-text("게시물 시작")'], 'LinkedIn "Start a post" button');
