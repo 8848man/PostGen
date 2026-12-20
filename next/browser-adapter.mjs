@@ -563,11 +563,70 @@ export async function verifyNaverTags(frame, tags) {
   return registered;
 }
 
+async function waitForNaverTagsStable(frame, page, minimumMs = 0) {
+  const started = Date.now();
+  let previous = null;
+  for (let attempt = 0; attempt < 30; attempt++) {
+    const current = await naverTagItems(frame);
+    if (previous && current.join('\u0000') === previous.join('\u0000') && Date.now() - started >= minimumMs) return current;
+    previous = current;
+    await page.waitForTimeout(100);
+  }
+  throw new Error(`Naver tags did not stabilize (registered: ${previous?.join(', ') || 'none'})`);
+}
+
+async function removeNaverDuplicateChip(frame, tag, occurrence) {
+  return frame.locator('[class*="tag"]').evaluateAll((elements, { tag, occurrence }) => {
+    const seen = new Set();
+    const isDelete = control => /delete|remove|삭제|지우기/i.test(`${control.className} ${control.getAttribute('aria-label') || ''} ${control.getAttribute('title') || ''} ${control.textContent || ''}`);
+    let index = 0;
+    for (const element of elements) {
+      const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) {
+        const node = walker.currentNode;
+        if (seen.has(node)) continue;
+        seen.add(node);
+        if (node.parentElement?.closest('button, [role="button"], label, .blind')) continue;
+        if (node.nodeValue.trim().replace(/^#/, '') !== tag) continue;
+        if (index++ !== occurrence) continue;
+        for (let chip = node.parentElement; chip && chip !== element.parentElement; chip = chip.parentElement) {
+          if (!String(chip.className).includes('tag')) continue;
+          const chipText = document.createTreeWalker(chip, NodeFilter.SHOW_TEXT);
+          const labels = [];
+          while (chipText.nextNode()) {
+            const control = chipText.currentNode.parentElement?.closest('button, [role="button"], a');
+            if (!control || !isDelete(control)) labels.push(chipText.currentNode.nodeValue.trim());
+          }
+          if (labels.filter(Boolean).join(' ').replace(/^#/, '') !== tag) continue;
+          const controls = [...chip.querySelectorAll('button, [role="button"], a')].filter(isDelete);
+          if (controls.length === 1) { controls[0].click(); return true; }
+        }
+        return false;
+      }
+    }
+    return false;
+  }, { tag, occurrence });
+}
+
+async function reconcileNaverTags(frame, page, tags, minimumMs = 0) {
+  let registered = await waitForNaverTagsStable(frame, page, minimumMs);
+  if (registered.some(tag => !tags.includes(tag))) return verifyNaverTags(frame, tags);
+  for (let index = registered.length - 1; index >= 0; index--) {
+    const tag = registered[index];
+    if (registered.slice(0, index).includes(tag) && registered.filter(item => item === tag).length > tags.filter(item => item === tag).length) {
+      const occurrence = registered.slice(0, index + 1).filter(item => item === tag).length - 1;
+      if (!await removeNaverDuplicateChip(frame, tag, occurrence)) throw new Error(`Naver duplicate tag has no identifiable delete control (registered: ${registered.join(', ') || 'none'})`);
+      registered = await waitForNaverTagsStable(frame, page);
+    }
+  }
+  return verifyNaverTags(frame, tags);
+}
+
 export async function enterNaverTags(frame, page, tags) {
-  const initial = await naverTagItems(frame);
+  const initial = await waitForNaverTagsStable(frame, page, 500);
   if (initial.some(tag => !tags.includes(tag))) return verifyNaverTags(frame, tags);
   const missing = tags.filter(tag => !initial.includes(tag));
-  if (!missing.length) return verifyNaverTags(frame, tags);
+  if (!missing.length) return reconcileNaverTags(frame, page, tags, 500);
   const candidates = [
     frame.locator('input[placeholder*="태그"]').filter({ visible: true }),
     frame.locator('input[aria-label*="태그"]').filter({ visible: true }),
@@ -587,7 +646,7 @@ export async function enterNaverTags(frame, page, tags) {
     }
     if (!found) throw new Error(`Naver tag was not confirmed: ${tag}`);
   }
-  return verifyNaverTags(frame, tags);
+  return reconcileNaverTags(frame, page, tags, 500);
 }
 // Tistory tag box: one visible tag input; registered tags are the text of its box (chips such as "#태그").
 // An unknown or ambiguous layout stops before publishing instead of guessing.
@@ -828,7 +887,7 @@ export async function submitPlatformReservation(sessionId, job, beforeSubmit = a
     await stage('태그 최종 확인', session.page, async () => {
       const frame = session.page.frameLocator('iframe#mainFrame');
       await recordNaverTagSnapshot(frame, 'before-final-click');
-      return verifyNaverTags(frame, job.draft.tags || []);
+      return reconcileNaverTags(frame, session.page, job.draft.tags || [], 500);
     });
     await stage('최종 예약 등록', session.page, async () => {
       if (await finalButton.count() !== 1 || !(await finalButton.isVisible()) || !(await finalButton.isEnabled())) throw new Error('Naver final reservation button changed before submission');
