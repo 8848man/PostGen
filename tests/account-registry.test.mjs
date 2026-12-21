@@ -57,6 +57,30 @@ test('social account registration accepts usernames and rejects email or @ handl
   assert.throws(() => addAccount(emptyRegistry(), { channel: 'x', handle: 'a'.repeat(16), defaultGoal: 'share' }), /username/);
 });
 
+test('X registration extracts usernames from profile URLs and preserves direct usernames', () => {
+  for (const url of [
+    'https://x.com/Lattatui', 'https://x.com/Lattatui/', 'https://www.x.com/Lattatui?lang=ko',
+    'https://mobile.x.com/Lattatui', 'https://twitter.com/Lattatui',
+    'https://www.twitter.com/Lattatui/', 'https://mobile.twitter.com/Lattatui?ref=profile',
+  ]) {
+    const registry = addAccount(emptyRegistry(), { channel: 'x', handle: url, defaultGoal: 'share' });
+    assert.equal(registry.accounts[0].handle, 'Lattatui');
+    assert.throws(() => addAccount(registry, { channel: 'x', handle: 'Lattatui', defaultGoal: 'share' }), /already exists/);
+  }
+  assert.equal(addAccount(emptyRegistry(), { channel: 'x', handle: 'my_name', defaultGoal: 'share' }).accounts[0].handle, 'my_name');
+});
+
+test('X registration rejects other pages, hosts, email, and malformed profile URLs', () => {
+  for (const handle of [
+    'https://x.com/home', 'https://x.com/Lattatui/status/123', 'https://x.com/status/123',
+    'https://x.com/Lattatui/following', 'https://other.com/Lattatui',
+    'https://x.com.evil.com/Lattatui', 'http://x.com/Lattatui',
+    'https://x.com:443/Lattatui#bio', 'me@example.com', '@Lattatui',
+  ]) {
+    assert.throws(() => addAccount(emptyRegistry(), { channel: 'x', handle, defaultGoal: 'share' }), /https:\/\/x\.com\/Lattatui/);
+  }
+});
+
 test('legacy email handles remain readable for migration guidance', () => {
   const registry = addAccount(emptyRegistry(), { channel: 'x', handle: 'my_name', defaultGoal: 'share' });
   registry.accounts[0].handle = 'me@example.com';

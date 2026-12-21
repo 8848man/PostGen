@@ -19,6 +19,20 @@ export function validSocialHandle(channel, handle) {
   return typeof handle === 'string' && (channel === 'x' ? /^[A-Za-z0-9_]{1,15}$/ : /^[A-Za-z0-9._-]{1,80}$/).test(handle);
 }
 
+export function xHandleFromInput(input) {
+  if (typeof input !== 'string') return null;
+  if (/^[A-Za-z0-9_]{1,15}$/.test(input)) return input;
+  if (!/^https:\/\//i.test(input)) return null;
+  try {
+    const url = new URL(input);
+    if (url.protocol !== 'https:' || url.username || url.password || url.port || url.hash) return null;
+    if (!/^(?:(?:www|mobile)\.)?(?:x\.com|twitter\.com)$/i.test(url.hostname)) return null;
+    const match = /^\/([A-Za-z0-9_]{1,15})\/?$/.exec(url.pathname);
+    if (!match || ['home', 'explore', 'notifications', 'messages', 'search', 'settings', 'compose', 'i'].includes(match[1].toLowerCase())) return null;
+    return match[1];
+  } catch { return null; }
+}
+
 export function validateRegistry(registry) {
   if (!registry || registry.schemaVersion !== 'account-registry/v1' || !Number.isInteger(registry.revision) || registry.revision < 0 || !Array.isArray(registry.accounts) || !Array.isArray(registry.samples) || (registry.assets !== undefined && !Array.isArray(registry.assets)) || (registry.styleImages !== undefined && !Array.isArray(registry.styleImages))) throw new Error('Invalid account registry');
   const accountIds = new Set();
@@ -85,6 +99,11 @@ function advance(current, mutate) {
 export function addAccount(current, { channel, handle, defaultGoal }) {
   if (!nonempty(channel, 100) || !nonempty(handle, 200) || !nonempty(defaultGoal)) throw new Error('Channel, handle, and goal are required');
   if (!CHANNELS.has(channel) && !channel.startsWith('mcp:')) throw new Error('Unsupported channel');
+  if (channel === 'x') {
+    const parsed = xHandleFromInput(handle);
+    if (!parsed) throw new Error('Use an X profile URL such as https://x.com/Lattatui (or a username without @); email and other X pages are not accepted');
+    handle = parsed;
+  }
   if (!validSocialHandle(channel, handle)) throw new Error('Use a username without @ or email address as the social account handle');
   if (current.accounts.some(account => account.channel === channel && account.handle === handle)) throw new Error('Account already exists');
   return advance(current, next => { const now = new Date().toISOString(); next.accounts.push({ schemaVersion: 'account-profile/v1', id: crypto.randomUUID(), revision: 0, createdAt: now, updatedAt: now, channel, handle, defaultGoal, defaultSampleId: null }); });

@@ -101,7 +101,7 @@ npm install          # 브라우저 예약에 playwright-core가 필요
 npm run next
 ```
 
-Windows에서는 [start-postgen-review.cmd](start-postgen-review.cmd)를 실행하세요. 바탕화면에 `포스팅용 크롬` 바로가기가 있으면 그 브라우저로 검토 화면을 열고, 없어도 출력된 주소를 일반 브라우저에 붙여 넣어 검토할 수 있습니다. 자동 예약 등록에는 [포스팅용 크롬 연결 안내](next/README.md#포스팅용-크롬-연결-권장-디버깅-허용을-매번-묻지-않음)를 따르세요. 데이터 폴더는 `POSTGEN_DATA_DIR`로 바꿀 수 있습니다. 계정 등록은 `npm run accounts -- add-account naver <계정명> <기본목표>`, 목록은 `npm run accounts -- list`입니다. 자동 배정 시각은 Asia/Seoul 기준입니다.
+Windows에서는 [start-postgen-review.cmd](start-postgen-review.cmd)를 실행하세요. 바탕화면에 `포스팅용 크롬` 바로가기가 있으면 그 브라우저로 검토 화면을 열고, 없어도 출력된 주소를 일반 브라우저에 붙여 넣어 검토할 수 있습니다. 자동 예약 등록에는 [포스팅용 크롬 연결 안내](next/README.md#포스팅용-크롬-연결-권장-디버깅-허용을-매번-묻지-않음)를 따르세요. 데이터 폴더는 `POSTGEN_DATA_DIR`로 바꿀 수 있습니다. 계정 등록은 `npm run accounts -- add-account naver <계정명> <기본목표>`이고 X 계정은 `npm run accounts -- add-account x https://x.com/Lattatui <기본목표>`입니다. 목록은 `npm run accounts -- list`입니다. 자동 배정 시각은 Asia/Seoul 기준입니다.
 
 ### 첫 실행 문제 해결
 
