@@ -2,7 +2,19 @@ const SOCIAL_CHANNELS = new Set(['x', 'linkedin', 'instagram', 'reddit']);
 
 export function socialHandleValid(channel, handle) {
   if (!SOCIAL_CHANNELS.has(channel)) return true;
-  return typeof handle === 'string' && (channel === 'x' ? /^[A-Za-z0-9_]{1,15}$/ : /^[A-Za-z0-9._-]{1,80}$/).test(handle);
+  if (channel === 'x') {
+    if (typeof handle !== 'string') return false;
+    if (/^[A-Za-z0-9_]{1,15}$/.test(handle)) return true;
+    if (!/^https:\/\//i.test(handle)) return false;
+    try {
+      const url = new URL(handle);
+      return url.protocol === 'https:' && !url.username && !url.password && !url.port && !url.hash
+        && /^(?:(?:www|mobile)\.)?(?:x\.com|twitter\.com)$/i.test(url.hostname)
+        && /^\/([A-Za-z0-9_]{1,15})\/?$/.test(url.pathname)
+        && !['home', 'explore', 'notifications', 'messages', 'search', 'settings', 'compose', 'i'].includes(url.pathname.split('/')[1].toLowerCase());
+    } catch { return false; }
+  }
+  return typeof handle === 'string' && /^[A-Za-z0-9._-]{1,80}$/.test(handle);
 }
 
 export function legacySocialHandleNotice(account) {

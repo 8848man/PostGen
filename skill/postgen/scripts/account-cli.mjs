@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { loadRegistry, saveRegistry, addAccount, addSample, approveSample, setDefaultSample, resolveAccount } from './account-registry.mjs';
 
 const [command, ...args] = process.argv.slice(2);
-const usage = 'Usage: node account-cli.mjs list | resolve <channel> <handle> | add-account <channel> <handle> <default-goal> | add-sample <account-id> <text|file|url|screenshot> <source-ref> <owned|licensed|public_style> | approve-sample <sample-id> <rules-json-file> | set-default <account-id> <sample-id>';
+const usage = 'Usage: node account-cli.mjs list | resolve <channel> <handle> | add-account <channel> <handle-or-x-profile-url> <default-goal> (X example: https://x.com/Lattatui) | add-sample <account-id> <text|file|url|screenshot> <source-ref> <owned|licensed|public_style> | approve-sample <sample-id> <rules-json-file> | set-default <account-id> <sample-id>';
 
 try {
   const current = loadRegistry();
