@@ -520,7 +520,14 @@ function monthSteps(currentYear, currentMonth, target) {
 // ISSUE-161: the live panel kept reading "태그 편집" as a tag after #55 because the
 // label is not inside a <button>, so the label itself is excluded, whatever element holds it.
 export const NAVER_TAG_CONTROL_LABELS = Object.freeze(['태그 편집']);
+// ISSUE-261: since Naver's 2026-12-17 release each registered tag is
+// <span id="tag-item-태그" class="tag__…" role="button" aria-label="태그"><span>#태그</span></span>.
+// The chip itself is a role="button", so read these chips by ID and skip the generic text walk,
+// which treats button text as a control label and would report no registered tags.
+export const NAVER_TAG_CHIP = '[id^="tag-item-"]';
 export async function naverTagItems(frame) {
+  const chips = await frame.locator(NAVER_TAG_CHIP).evaluateAll(elements => elements.map(element => element.textContent.trim().replace(/^#/, '')).filter(Boolean));
+  if (chips.length) return chips;
   // Read each DOM text node once: nested tag containers can contain the same node,
   // while two separate chips with the same text must remain two list entries.
   return frame.locator('[class*="tag"]').evaluateAll((elements, controlLabels) => {
@@ -533,7 +540,8 @@ export async function naverTagItems(frame) {
         seenNodes.add(walker.currentNode);
         // The tag panel also contains controls such as "태그 편집". Their labels
         // and screen-reader-only (.blind) text are not registered tags, even when an ancestor has a tag class.
-        if (walker.currentNode.parentElement?.closest('button, [role="button"], label, .blind')) continue;
+        // Neither are the autocomplete suggestions (role="listbox") shown while typing.
+        if (walker.currentNode.parentElement?.closest('button, [role="button"], [role="listbox"], label, .blind')) continue;
         const value = walker.currentNode.nodeValue.trim().replace(/^#/, '');
         if (value && !controlLabels.includes(value)) values.push(value);
       }
@@ -637,14 +645,20 @@ export async function enterNaverTags(frame, page, tags) {
     throw new Error('Naver tag field is unavailable or ambiguous; check the publish panel');
   })();
   for (const tag of missing) {
+    // The editor may register a body hashtag after the first reading; never type a tag that is already there.
+    if ((await naverTagItems(frame)).includes(tag)) continue;
     await tagInput.fill(tag);
     await tagInput.press('Enter');
-    let found = false;
+    let found = false, registered = [], pending = '';
     for (let attempt = 0; attempt < 10; attempt++) {
-      if ((await naverTagItems(frame)).includes(tag) && !(await tagInput.inputValue()).trim()) { found = true; break; }
+      registered = await naverTagItems(frame);
+      pending = (await tagInput.inputValue()).trim();
+      if (registered.includes(tag) && !pending) { found = true; break; }
       await page.waitForTimeout(100);
     }
-    if (!found) throw new Error(`Naver tag was not confirmed: ${tag}`);
+    // Naver rejects a duplicate and leaves its text in the field, where it looks like an extra last tag.
+    if (!found && registered.includes(tag) && pending === tag) { await tagInput.fill(''); found = true; }
+    if (!found) throw new Error(`Naver tag was not confirmed: ${tag} (registered: ${registered.join(', ') || 'none'}; left in field: ${pending || 'none'})`);
   }
   return reconcileNaverTags(frame, page, tags, 500);
 }
